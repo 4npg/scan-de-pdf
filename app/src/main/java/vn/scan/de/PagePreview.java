@@ -14,9 +14,14 @@ import android.view.View;
 final class PagePreview extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF bounds = new RectF();
+    private final RectF imageBounds = new RectF();
+    private final Path crop = new Path();
+    private final Path mask = new Path();
     private final ScaleGestureDetector pinch;
     private Bitmap bitmap;
     private float[] corners;
+    private boolean paper;
+    private PdfWriter.Fit paperFit;
     private int handle = -1;
     private float zoom = 1, offsetX, offsetY, lastX, lastY;
 
@@ -40,22 +45,30 @@ final class PagePreview extends View {
     }
 
     void display(Bitmap bitmap, float[] editableCorners) {
+        display(bitmap, editableCorners, false);
+    }
+
+    void display(Bitmap bitmap, float[] editableCorners, boolean paper) {
         this.bitmap = bitmap;
         corners = editableCorners;
+        this.paper = paper && bitmap != null && corners == null;
+        paperFit = this.paper ? PdfWriter.fitA4(bitmap.getWidth(), bitmap.getHeight()) : null;
         zoom = 1;
         offsetX = 0;
         offsetY = 0;
-        setContentDescription(corners == null ? "Ảnh xem trước. Chụm hai ngón để phóng to."
+        setContentDescription(this.paper ? "Trang A4. Chụm hai ngón để phóng to."
+                : corners == null ? "Ảnh xem trước. Chụm hai ngón để phóng to."
                 : "Khung cắt. Kéo bốn góc để chỉnh mép giấy.");
         invalidate();
     }
 
     private void fitBounds() {
-        float margin = corners == null ? 0 : Ui.dp(getContext(), 22);
-        float fit = Math.min((getWidth() - 2 * margin) / bitmap.getWidth(),
-                (getHeight() - 2 * margin) / bitmap.getHeight());
-        float halfWidth = fit * bitmap.getWidth() * zoom / 2;
-        float halfHeight = fit * bitmap.getHeight() * zoom / 2;
+        float margin = corners != null ? Ui.dp(getContext(), 22) : paper ? Ui.dp(getContext(), 16) : 0;
+        float width = paper ? (float) PdfWriter.A4_WIDTH : bitmap.getWidth();
+        float height = paper ? (float) PdfWriter.A4_HEIGHT : bitmap.getHeight();
+        float fit = Math.max(0, Math.min((getWidth() - 2 * margin) / width, (getHeight() - 2 * margin) / height));
+        float halfWidth = fit * width * zoom / 2;
+        float halfHeight = fit * height * zoom / 2;
         bounds.set(getWidth() / 2f + offsetX - halfWidth, getHeight() / 2f + offsetY - halfHeight,
                 getWidth() / 2f + offsetX + halfWidth, getHeight() / 2f + offsetY + halfHeight);
     }
@@ -73,16 +86,26 @@ final class PagePreview extends View {
         if (bitmap == null) return;
         fitBounds();
         paint.setColor(Color.WHITE);
-        canvas.drawBitmap(bitmap, null, bounds, paint);
+        if (paper) {
+            canvas.drawRect(bounds, paint);
+            double scale = bounds.width() / PdfWriter.A4_WIDTH;
+            float left = bounds.left + (float) (paperFit.x() * scale);
+            float top = bounds.top + (float) (paperFit.y() * scale);
+            imageBounds.set(left, top, left + (float) (paperFit.width() * scale),
+                    top + (float) (paperFit.height() * scale));
+            canvas.drawBitmap(bitmap, null, imageBounds, paint);
+        } else {
+            canvas.drawBitmap(bitmap, null, bounds, paint);
+        }
         if (corners == null) return;
-        Path crop = new Path();
+        crop.reset();
         for (int i = 0; i < 8; i += 2) {
             float x = x(i);
             float y = y(i);
             if (i == 0) crop.moveTo(x, y); else crop.lineTo(x, y);
         }
         crop.close();
-        Path mask = new Path();
+        mask.reset();
         mask.setFillType(Path.FillType.EVEN_ODD);
         mask.addRect(bounds, Path.Direction.CW);
         mask.addPath(crop);

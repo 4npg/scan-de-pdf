@@ -43,6 +43,17 @@ public final class CoreChecks {
         check(!PageGeometry.valid(new float[]{0, 0, 1, 1, 1, 0, 0, 1}), "crossed crop");
         check(PageGeometry.valid(new float[]{0,0, 1,0, 1,1, 0,1}), "original crop");
 
+        PdfWriter.Fit landscape = PdfWriter.fitA4(4000, 1000);
+        check(Math.abs(landscape.width() - PdfWriter.A4_WIDTH) < .001 && Math.abs(landscape.x()) < .001,
+                "wide image fits paper width");
+        check(Math.abs(landscape.width() / landscape.height() - 4) < .001
+                && Math.abs(landscape.y() * 2 + landscape.height() - PdfWriter.A4_HEIGHT) < .001,
+                "wide image keeps its ratio and symmetric whitespace");
+        PdfWriter.Fit portrait = PdfWriter.fitA4(500, 1800);
+        check(Math.abs(portrait.height() - PdfWriter.A4_HEIGHT) < .001
+                && Math.abs(portrait.x() * 2 + portrait.width() - PdfWriter.A4_WIDTH) < .001,
+                "tall image fits paper height and is centered");
+
         for (int count : new int[]{1, 15, 20}) {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             PdfWriter.write(output, count, index -> {
@@ -57,6 +68,8 @@ public final class CoreChecks {
             });
             String pdf = output.toString(StandardCharsets.ISO_8859_1);
             check(pdf.contains("/Count " + count + " "), "PDF page count");
+            check(pdf.split("/MediaBox \\[0 0 595\\.2756 841\\.8898\\]", -1).length == count + 1,
+                    "every page has exact A4 dimensions");
             int previous = -1;
             for (int index = 0; index < count; index++) {
                 int marker = pdf.indexOf("/Width " + (50 + index) + " /Height 80");

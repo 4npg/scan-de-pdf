@@ -12,8 +12,10 @@ import android.graphics.Bitmap;
 import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.view.DragEvent;
 import android.view.Gravity;
@@ -55,6 +57,7 @@ public final class MainActivity extends Activity {
     private String status = "";
     private LinearLayout list;
     private ScrollView scroll;
+    private Dialog previewDialog;
 
     private record Thumbnail(Draft.Page page, Bitmap image) {}
 
@@ -109,6 +112,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (previewDialog != null) previewDialog.dismiss();
         worker.shutdown();
         super.onDestroy();
     }
@@ -131,16 +135,28 @@ public final class MainActivity extends Activity {
         content.setPadding(dp(20), dp(16), dp(20), dp(12));
         root.addView(content, new LinearLayout.LayoutParams(-1, -1));
 
-        TextView title = Ui.text(this, "Quét Đề PDF", 31, Ui.INK, true);
-        content.addView(title);
-        TextView count = Ui.text(this, pages.size() + " / " + PdfWriter.MAX_PAGES + " trang", 15, Ui.MUTED, false);
-        count.setPadding(0, dp(4), 0, dp(12));
-        content.addView(count);
+        boolean canAdd = !busy && stagedCapture == null && !draftUnavailable && pages.size() < PdfWriter.MAX_PAGES;
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout headings = column();
+        TextView title = Ui.text(this, "Quét Đề PDF", 32, Ui.INK, true);
+        title.setTypeface(android.graphics.Typeface.create("serif", android.graphics.Typeface.BOLD));
+        headings.addView(title);
+        TextView count = Ui.text(this, pages.size() + " / " + PdfWriter.MAX_PAGES + " trang · A4 dọc", 14, Ui.MUTED, false);
+        headings.addView(count);
+        header.addView(headings, new LinearLayout.LayoutParams(0, -2, 1));
+        if (Build.VERSION.SDK_INT >= 33) {
+            Button files = Ui.button(this, "Từ tệp", false);
+            files.setEnabled(canAdd);
+            files.setOnClickListener(view -> pickFiles(-1));
+            header.addView(files, new LinearLayout.LayoutParams(dp(74), dp(48)));
+        }
+        content.addView(header);
 
         LinearLayout sources = new LinearLayout(this);
-        boolean canAdd = !busy && stagedCapture == null && !draftUnavailable && pages.size() < PdfWriter.MAX_PAGES;
-        action(sources, "Chụp ảnh", true, canAdd, () -> capture(-1));
-        action(sources, "Chọn ảnh", false, canAdd, () -> pick(-1));
+        action(sources, "Chọn nhiều ảnh", true, canAdd, () -> pick(-1));
+        action(sources, "Chụp ảnh", false, canAdd, () -> capture(-1));
+        sources.setPadding(0, dp(14), 0, 0);
         content.addView(sources);
         if (!busy && stagedCapture != null) {
             LinearLayout retry = new LinearLayout(this);
@@ -177,22 +193,36 @@ public final class MainActivity extends Activity {
             ImageView icon = new ImageView(this);
             icon.setImageResource(vn.scan.de.R.drawable.ic_scan);
             empty.addView(icon, new LinearLayout.LayoutParams(dp(48), dp(48)));
-            TextView heading = Ui.text(this, "Bắt đầu bộ đề", 22, Ui.INK, true);
+            TextView heading = Ui.text(this, "Bộ đề trống", 22, Ui.INK, true);
             heading.setPadding(0, dp(16), 0, dp(4));
             empty.addView(heading);
-            TextView hint = Ui.text(this, "Chụp hoặc chọn ảnh để xem và sắp xếp các trang.", 15, Ui.MUTED, false);
+            TextView hint = Ui.text(this, Build.VERSION.SDK_INT >= 33 ? "Chọn cả bộ ảnh một lần để bắt đầu."
+                    : "Trong trình chọn tệp, nhấn giữ ảnh đầu tiên để chọn thêm ảnh.", 15, Ui.MUTED, false);
             hint.setGravity(Gravity.CENTER);
             empty.addView(hint);
             list.addView(empty, new LinearLayout.LayoutParams(-1, -1));
         }
-        for (int i = 0; i < pages.size(); i++) addRow(i);
+        if (!pages.isEmpty()) {
+            LinearLayout listHeader = new LinearLayout(this);
+            listHeader.setGravity(Gravity.CENTER_VERTICAL);
+            TextView section = Ui.text(this, "Các trang", 18, Ui.INK, true);
+            listHeader.addView(section, new LinearLayout.LayoutParams(0, -2, 1));
+            Button clear = Ui.button(this, "Xóa bộ đề", false);
+            clear.setEnabled(!busy && stagedCapture == null);
+            clear.setOnClickListener(view -> confirmClear());
+            listHeader.addView(clear, new LinearLayout.LayoutParams(dp(100), dp(48)));
+            LinearLayout.LayoutParams listHeaderSize = new LinearLayout.LayoutParams(-1, -2);
+            listHeaderSize.bottomMargin = dp(10);
+            list.addView(listHeader, listHeaderSize);
+            for (int i = 0; i < pages.size(); i++) addRow(i);
+        }
         if (scrollY > 0) {
             ScrollView current = scroll;
             current.post(() -> current.scrollTo(0, scrollY));
         }
 
         LinearLayout bottom = new LinearLayout(this);
-        if (!pages.isEmpty()) action(bottom, "Xóa bộ đề", false, !busy && stagedCapture == null, this::confirmClear);
+        action(bottom, "Xem đề A4", false, !busy && !pages.isEmpty(), this::previewDraft);
         action(bottom, "Xuất PDF", true, !busy && !pages.isEmpty(), this::export);
         content.addView(bottom);
         setContentView(root);
@@ -220,8 +250,8 @@ public final class MainActivity extends Activity {
         list.addView(row, rowSize);
         ImageView thumbnail = new ImageView(this);
         thumbnail.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        thumbnail.setBackground(Ui.shape(this, Ui.SOFT, 8));
-        row.addView(thumbnail, new LinearLayout.LayoutParams(dp(56), dp(68)));
+        thumbnail.setBackground(Ui.shape(this, 0xfff8faf7, 3));
+        row.addView(thumbnail, new LinearLayout.LayoutParams(dp(50), dp(71)));
         Thumbnail cached = thumbnails.get(page.id());
         if (cached != null && cached.page == page) {
             thumbnail.setImageBitmap(cached.image);
@@ -312,6 +342,25 @@ public final class MainActivity extends Activity {
     }
 
     private void pick(int page) {
+        replacement = page;
+        if (Build.VERSION.SDK_INT >= 33) {
+            Intent photos = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+            int available = PdfWriter.MAX_PAGES - pages.size();
+            if (page < 0 && available > 1) {
+                photos.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX,
+                        Math.min(available, MediaStore.getPickImagesMaxLimit()));
+            }
+            try {
+                startActivityForResult(photos, IMPORT);
+                return;
+            } catch (ActivityNotFoundException ignored) {
+                // Devices without Photo Picker can use the system file chooser.
+            }
+        }
+        pickFiles(page);
+    }
+
+    private void pickFiles(int page) {
         replacement = page;
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, page < 0);
@@ -580,6 +629,21 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void previewDraft() {
+        List<Draft.Page> snapshot = new ArrayList<>(pages);
+        previewPages(snapshot.size(), true, index -> {
+            Draft.Page page = snapshot.get(index);
+            Bitmap original = PageImages.decode(draft.file(page.id()), 2000);
+            Bitmap corrected = null;
+            try {
+                corrected = PageImages.render(original, page.corners(), page.rotation());
+                return corrected;
+            } finally {
+                if (corrected != original) original.recycle();
+            }
+        }, this::edit, null, null);
+    }
+
     private void previewPdf(File file) {
         final PdfRenderer renderer;
         try {
@@ -594,42 +658,110 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setMessage("Không mở được bản xem PDF.").setPositiveButton("Đóng", null).show();
             return;
         }
+        previewPages(renderer.getPageCount(), false, index -> {
+            synchronized (renderer) {
+                try (PdfRenderer.Page page = renderer.openPage(index)) {
+                    float scale = 1400f / Math.max(page.getWidth(), page.getHeight());
+                    Bitmap image = Bitmap.createBitmap(Math.max(1, Math.round(page.getWidth() * scale)),
+                            Math.max(1, Math.round(page.getHeight() * scale)), Bitmap.Config.ARGB_8888);
+                    image.eraseColor(Ui.WHITE);
+                    try {
+                        page.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                        return image;
+                    } catch (RuntimeException error) {
+                        image.recycle();
+                        throw error;
+                    }
+                }
+            }
+        }, null, () -> {
+            synchronized (renderer) {
+                renderer.close();
+            }
+        }, () -> exportMenu(file));
+    }
+
+    private interface PreviewSource {
+        Bitmap load(int index) throws IOException;
+    }
+
+    private void previewPages(int total, boolean draftPreview, PreviewSource source,
+            java.util.function.IntConsumer editPage, Runnable release, Runnable afterClose) {
         Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
         LinearLayout root = column();
+        root.setBackgroundColor(Ui.BG);
         Ui.insets(root);
         LinearLayout toolbar = new LinearLayout(this);
-        TextView count = Ui.text(this, "", 16, Ui.INK, true);
-        count.setGravity(Gravity.CENTER);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(dp(16), dp(6), dp(12), dp(6));
+        TextView title = Ui.text(this, draftPreview ? "Xem đề A4" : "Xem PDF", 23, Ui.INK, true);
+        toolbar.addView(title, new LinearLayout.LayoutParams(0, -2, 2));
+        action(toolbar, "Đóng", false, true, dialog::dismiss);
+        root.addView(toolbar);
         PagePreview preview = new PagePreview(this);
+        root.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView count = Ui.text(this, "", 15, Ui.INK, true);
+        count.setGravity(Gravity.CENTER);
+        count.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        root.addView(count, new LinearLayout.LayoutParams(-1, dp(32)));
+        LinearLayout pager = new LinearLayout(this);
+        pager.setPadding(dp(12), 0, dp(12), dp(10));
         int[] index = {0};
         Bitmap[] image = {null};
+        Button previous = action(pager, "Trang trước", false, false, () -> {});
+        if (editPage != null) {
+            action(pager, "Chỉnh trang", false, true, () -> {
+                dialog.dismiss();
+                editPage.accept(index[0]);
+            });
+        }
+        Button next = action(pager, "Trang sau", false, false, () -> {});
         Runnable render = () -> {
-            try (PdfRenderer.Page page = renderer.openPage(index[0])) {
-                float scale = 1400f / Math.max(page.getWidth(), page.getHeight());
-                Bitmap next = Bitmap.createBitmap(Math.max(1, Math.round(page.getWidth() * scale)),
-                        Math.max(1, Math.round(page.getHeight() * scale)), Bitmap.Config.ARGB_8888);
-                next.eraseColor(Ui.WHITE);
-                page.render(next, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                preview.display(next, null);
-                if (image[0] != null) image[0].recycle();
-                image[0] = next;
-                count.setText((index[0] + 1) + " / " + renderer.getPageCount());
-            }
+            int selected = index[0];
+            count.setText("Đang mở trang " + (selected + 1) + " / " + total + "…");
+            previous.setEnabled(false);
+            next.setEnabled(false);
+            preview.display(null, null);
+            if (image[0] != null) image[0].recycle();
+            image[0] = null;
+            worker.execute(() -> {
+                Bitmap loaded = null;
+                try {
+                    loaded = source.load(selected);
+                } catch (IOException | RuntimeException ignored) {
+                    // Keep navigation available when one source page cannot be opened.
+                }
+                Bitmap result = loaded;
+                runOnUiThread(() -> {
+                    if (!dialog.isShowing() || isDestroyed()) {
+                        if (result != null) result.recycle();
+                        return;
+                    }
+                    image[0] = result;
+                    preview.display(result, null, draftPreview);
+                    count.setText(result == null ? "Không mở được trang " + (selected + 1)
+                            : "Trang " + (selected + 1) + " / " + total);
+                    previous.setEnabled(selected > 0);
+                    previous.setAlpha(selected > 0 ? 1f : .45f);
+                    next.setEnabled(selected + 1 < total);
+                    next.setAlpha(selected + 1 < total ? 1f : .45f);
+                });
+            });
         };
-        action(toolbar, "Trước", false, true, () -> { if (index[0] > 0) { index[0]--; render.run(); } });
-        toolbar.addView(count, new LinearLayout.LayoutParams(0, dp(48), 1));
-        action(toolbar, "Sau", false, true, () -> {
-            if (index[0] + 1 < renderer.getPageCount()) { index[0]++; render.run(); }
-        });
-        action(toolbar, "Đóng", true, true, dialog::dismiss);
-        root.addView(toolbar);
-        root.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
+        previous.setOnClickListener(view -> { index[0]--; render.run(); });
+        next.setOnClickListener(view -> { index[0]++; render.run(); });
+        root.addView(pager);
         dialog.setContentView(root);
         dialog.setOnDismissListener(closed -> {
-            renderer.close();
+            if (release != null) {
+                if (worker.isShutdown()) release.run(); else worker.execute(release);
+            }
+            previewDialog = null;
+            preview.display(null, null);
             if (image[0] != null) image[0].recycle();
-            if (!isFinishing() && !isDestroyed()) exportMenu(file);
+            if (afterClose != null && !isFinishing() && !isDestroyed()) afterClose.run();
         });
+        previewDialog = dialog;
         dialog.show();
         render.run();
     }

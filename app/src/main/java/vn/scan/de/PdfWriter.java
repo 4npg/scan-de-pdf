@@ -7,8 +7,19 @@ import java.util.Locale;
 
 final class PdfWriter {
     static final int MAX_PAGES = 20;
+    static final double A4_WIDTH = 595.2756;
+    static final double A4_HEIGHT = 841.8898;
 
     record Image(int width, int height, byte[] jpeg) {}
+    record Fit(double x, double y, double width, double height) {}
+
+    static Fit fitA4(int width, int height) {
+        double scale = Math.min(A4_WIDTH / width, A4_HEIGHT / height);
+        double fittedWidth = scale * width;
+        double fittedHeight = scale * height;
+        return new Fit((A4_WIDTH - fittedWidth) / 2, (A4_HEIGHT - fittedHeight) / 2,
+                fittedWidth, fittedHeight);
+    }
 
     interface Source {
         Image load(int index) throws IOException;
@@ -39,16 +50,16 @@ final class PdfWriter {
         if (image == null || image.width <= 0 || image.height <= 0 || image.jpeg.length == 0) {
             throw new IOException("Invalid PDF image");
         }
-        int width = Math.max(1, (int) (842.0 * image.width / Math.max(image.width, image.height)));
-        int height = Math.max(1, (int) (842.0 * image.height / Math.max(image.width, image.height)));
-        object(number, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + width + " " + height
+        Fit fit = fitA4(image.width, image.height);
+        object(number, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + A4_WIDTH + " " + A4_HEIGHT
                 + "] /Resources << /XObject << /Im0 " + (number + 1) + " 0 R >> >> /Contents "
                 + (number + 2) + " 0 R >>\n");
         stream(number + 1, "/Type /XObject /Subtype /Image /Width " + image.width + " /Height "
                 + image.height + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode ",
                 image.jpeg);
-        stream(number + 2, "", ("q " + width + " 0 0 " + height + " 0 0 cm /Im0 Do Q")
-                .getBytes(StandardCharsets.US_ASCII));
+        String draw = String.format(Locale.ROOT, "q %.6f 0 0 %.6f %.6f %.6f cm /Im0 Do Q",
+                fit.width, fit.height, fit.x, fit.y);
+        stream(number + 2, "", draw.getBytes(StandardCharsets.US_ASCII));
     }
 
     private void finish() throws IOException {

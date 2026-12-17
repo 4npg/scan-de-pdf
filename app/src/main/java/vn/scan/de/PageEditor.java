@@ -93,9 +93,9 @@ final class PageEditor {
     private void refresh() {
         if (corrected != null && corrected != original) corrected.recycle();
         corrected = cutting ? null : PageImages.render(original, corners, rotation);
-        preview.display(cutting ? original : corrected, cutting ? corners : null);
+        preview.display(cutting ? original : corrected, cutting ? corners : null, !cutting);
         toggle.setText(cutting ? "Xem trước" : "Cắt mép");
-        hint.setText(cutting ? "Kéo bốn góc để chỉnh mép giấy." : "Chụm hai ngón để kiểm tra chữ và công thức.");
+        hint.setText(cutting ? "Kéo bốn góc để chỉnh mép giấy." : "Xem trên khung A4 · Chụm hai ngón để phóng to.");
     }
 
     private LinearLayout row() {
