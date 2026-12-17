@@ -1,0 +1,636 @@
+package vn.scan.de;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.pdf.PdfRenderer;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
+import android.view.DragEvent;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@SuppressWarnings("deprecation")
+public final class MainActivity extends Activity {
+    private static final int IMPORT = 1, CAMERA = 2, SAVE = 3, CAMERA_PERMISSION = 4;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Map<String, Thumbnail> thumbnails = new HashMap<>();
+    private Draft draft;
+    private List<Draft.Page> pages = new ArrayList<>();
+    private int replacement = -1;
+    private boolean busy, draftUnavailable;
+    private File pendingSave;
+    private List<Uri> stagedCapture;
+    private int stagedReplacement;
+    private String status = "";
+    private LinearLayout list;
+    private ScrollView scroll;
+
+    private record Thumbnail(Draft.Page page, Bitmap image) {}
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        draft = new Draft(this);
+        if (state != null) {
+            replacement = state.getInt("replacement", -1);
+            String pending = state.getString("pending");
+            if (pending != null) pendingSave = new File(ExportProvider.directory(this), pending);
+            ArrayList<String> staged = state.getStringArrayList("stagedCapture");
+            if (staged != null) {
+                List<Uri> recovered = new ArrayList<>();
+                for (String name : staged) {
+                    Uri uri = Uri.parse(name);
+                    if (uri.getPath() != null && new File(uri.getPath()).isFile()) recovered.add(uri);
+                }
+                if (!recovered.isEmpty()) {
+                    stagedCapture = recovered;
+                    stagedReplacement = state.getInt("stagedReplacement", -1);
+                }
+            }
+        }
+        try {
+            pages = draft.read();
+        } catch (IOException failed) {
+            draftUnavailable = true;
+            status = "Không đọc được bản nháp. Ảnh vẫn được giữ trên thiết bị.";
+        }
+        File[] exports = ExportProvider.directory(this).listFiles();
+        if (exports != null) {
+            long cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000;
+            for (File file : exports) if (file.lastModified() < cutoff && !file.equals(pendingSave)) file.delete();
+        }
+        show();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putInt("replacement", replacement);
+        if (pendingSave != null) state.putString("pending", pendingSave.getName());
+        if (stagedCapture != null) {
+            ArrayList<String> staged = new ArrayList<>();
+            for (Uri uri : stagedCapture) staged.add(uri.toString());
+            state.putStringArrayList("stagedCapture", staged);
+            state.putInt("stagedReplacement", stagedReplacement);
+        }
+        super.onSaveInstanceState(state);
+    }
+
+    @Override public void onBackPressed() {
+        if (!busy && stagedCapture == null) super.onBackPressed();
+    }
+
+    @Override protected void onDestroy() {
+        worker.shutdown();
+        super.onDestroy();
+    }
+
+    private LinearLayout column() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private int dp(int value) { return Ui.dp(this, value); }
+
+    private void show() {
+        if (isDestroyed() || isFinishing()) return;
+        int scrollY = scroll == null ? 0 : scroll.getScrollY();
+        LinearLayout root = column();
+        root.setBackgroundColor(Ui.BG);
+        Ui.insets(root);
+        LinearLayout content = column();
+        content.setPadding(dp(20), dp(16), dp(20), dp(12));
+        root.addView(content, new LinearLayout.LayoutParams(-1, -1));
+
+        TextView title = Ui.text(this, "Quét Đề PDF", 31, Ui.INK, true);
+        content.addView(title);
+        TextView count = Ui.text(this, pages.size() + " / " + PdfWriter.MAX_PAGES + " trang", 15, Ui.MUTED, false);
+        count.setPadding(0, dp(4), 0, dp(12));
+        content.addView(count);
+
+        LinearLayout sources = new LinearLayout(this);
+        boolean canAdd = !busy && stagedCapture == null && !draftUnavailable && pages.size() < PdfWriter.MAX_PAGES;
+        action(sources, "Chụp ảnh", true, canAdd, () -> capture(-1));
+        action(sources, "Chọn ảnh", false, canAdd, () -> pick(-1));
+        content.addView(sources);
+        if (!busy && stagedCapture != null) {
+            LinearLayout retry = new LinearLayout(this);
+            action(retry, "Thử lưu ảnh chụp", true, true, () -> importPages(stagedCapture, stagedReplacement, true));
+            action(retry, "Bỏ ảnh chụp", false, true, () -> new AlertDialog.Builder(this)
+                    .setTitle("Bỏ ảnh vừa chụp?")
+                    .setNegativeButton("Hủy", null)
+                    .setPositiveButton("Bỏ ảnh", (dialog, which) -> {
+                        for (Uri uri : stagedCapture) new File(uri.getPath()).delete();
+                        stagedCapture = null;
+                        status = "";
+                        show();
+                    }).show());
+            content.addView(retry);
+        }
+        if (!status.isEmpty()) {
+            TextView message = Ui.text(this, status, 14, Ui.MUTED, false);
+            message.setPadding(0, dp(10), 0, 0);
+            message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            content.addView(message);
+        }
+
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        list = column();
+        list.setPadding(0, dp(14), 0, dp(8));
+        scroll.addView(list);
+        content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (pages.isEmpty()) {
+            LinearLayout empty = column();
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(22), dp(20), dp(22), dp(20));
+            empty.setBackground(Ui.shape(this, Ui.SOFT, 24));
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(vn.scan.de.R.drawable.ic_scan);
+            empty.addView(icon, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            TextView heading = Ui.text(this, "Bắt đầu bộ đề", 22, Ui.INK, true);
+            heading.setPadding(0, dp(16), 0, dp(4));
+            empty.addView(heading);
+            TextView hint = Ui.text(this, "Chụp hoặc chọn ảnh để xem và sắp xếp các trang.", 15, Ui.MUTED, false);
+            hint.setGravity(Gravity.CENTER);
+            empty.addView(hint);
+            list.addView(empty, new LinearLayout.LayoutParams(-1, -1));
+        }
+        for (int i = 0; i < pages.size(); i++) addRow(i);
+        if (scrollY > 0) {
+            ScrollView current = scroll;
+            current.post(() -> current.scrollTo(0, scrollY));
+        }
+
+        LinearLayout bottom = new LinearLayout(this);
+        if (!pages.isEmpty()) action(bottom, "Xóa bộ đề", false, !busy && stagedCapture == null, this::confirmClear);
+        action(bottom, "Xuất PDF", true, !busy && !pages.isEmpty(), this::export);
+        content.addView(bottom);
+        setContentView(root);
+    }
+
+    private Button action(LinearLayout row, String label, boolean primary, boolean enabled, Runnable task) {
+        Button button = Ui.button(this, label, primary);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);
+        if (row.getChildCount() > 0) params.setMarginStart(dp(8));
+        button.setEnabled(enabled);
+        if (!enabled) button.setAlpha(.45f);
+        button.setOnClickListener(view -> task.run());
+        row.addView(button, params);
+        return button;
+    }
+
+    private void addRow(int index) {
+        Draft.Page page = pages.get(index);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+        row.setBackground(Ui.shape(this, Ui.WHITE, 16));
+        LinearLayout.LayoutParams rowSize = new LinearLayout.LayoutParams(-1, dp(88));
+        rowSize.bottomMargin = dp(8);
+        list.addView(row, rowSize);
+        ImageView thumbnail = new ImageView(this);
+        thumbnail.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        thumbnail.setBackground(Ui.shape(this, Ui.SOFT, 8));
+        row.addView(thumbnail, new LinearLayout.LayoutParams(dp(56), dp(68)));
+        Thumbnail cached = thumbnails.get(page.id());
+        if (cached != null && cached.page == page) {
+            thumbnail.setImageBitmap(cached.image);
+        } else {
+            worker.execute(() -> {
+                try {
+                    Bitmap original = PageImages.decode(draft.file(page.id()), 180);
+                    Bitmap image = PageImages.render(original, page.corners(), page.rotation());
+                    if (original != image) original.recycle();
+                    runOnUiThread(() -> {
+                        if (pages.contains(page)) {
+                            thumbnails.put(page.id(), new Thumbnail(page, image));
+                            thumbnail.setImageBitmap(image);
+                        }
+                    });
+                } catch (IOException | RuntimeException error) {
+                    runOnUiThread(() -> thumbnail.setImageResource(android.R.drawable.ic_dialog_alert));
+                }
+            });
+        }
+        TextView label = Ui.text(this, "Trang " + (index + 1), 17, Ui.INK, true);
+        label.setPadding(dp(12), 0, dp(4), 0);
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        Button grip = Ui.button(this, "↕", false);
+        grip.setContentDescription("Đổi thứ tự trang " + (index + 1));
+        row.addView(grip, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        if (busy || stagedCapture != null) return;
+        row.setOnClickListener(view -> edit(index));
+        grip.setOnClickListener(view -> new AlertDialog.Builder(this).setTitle("Di chuyển trang " + (index + 1))
+                .setSingleChoiceItems(pageNumbers(), index, (dialog, target) -> {
+                    dialog.dismiss();
+                    move(index, target);
+                }).show());
+        grip.setOnLongClickListener(view -> view.startDragAndDrop(
+                ClipData.newPlainText("Trang PDF", ""), new View.DragShadowBuilder(row), index, 0));
+        row.setOnDragListener((view, event) -> {
+            if (!(event.getLocalState() instanceof Integer)) return false;
+            switch (event.getAction()) {
+                case DragEvent.ACTION_DRAG_ENTERED -> row.setBackground(Ui.shape(this, Ui.SOFT, 16));
+                case DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED ->
+                        row.setBackground(Ui.shape(this, Ui.WHITE, 16));
+                case DragEvent.ACTION_DROP -> move((Integer) event.getLocalState(), index);
+                default -> { }
+            }
+            return true;
+        });
+    }
+
+    private String[] pageNumbers() {
+        String[] positions = new String[pages.size()];
+        for (int i = 0; i < positions.length; i++) positions[i] = "Vị trí " + (i + 1);
+        return positions;
+    }
+
+    private void move(int from, int to) {
+        if (from == to || busy) return;
+        List<Draft.Page> next = new ArrayList<>(pages);
+        next.add(to, next.remove(from));
+        commit(next, "");
+    }
+
+    private boolean commit(List<Draft.Page> next, String message) {
+        try {
+            draft.write(next);
+        } catch (IOException error) {
+            status = "Không lưu được thay đổi. Bộ đề trước đó vẫn còn.";
+            show();
+            return false;
+        }
+        List<Draft.Page> old = pages;
+        pages = next;
+        for (Draft.Page page : old) {
+            if (next.stream().noneMatch(current -> current.id().equals(page.id()))) {
+                thumbnails.remove(page.id());
+                draft.file(page.id()).delete();
+            }
+        }
+        status = message;
+        show();
+        return true;
+    }
+
+    private void confirmClear() {
+        new AlertDialog.Builder(this).setTitle("Xóa bộ đề đang làm?")
+                .setMessage("Các trang trong bản nháp sẽ bị xóa.")
+                .setNegativeButton("Hủy", null).setPositiveButton("Xóa", (dialog, which) -> commit(new ArrayList<>(), ""))
+                .show();
+    }
+
+    private void pick(int page) {
+        replacement = page;
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, page < 0);
+        launch(picker, IMPORT);
+    }
+
+    private void capture(int page) {
+        replacement = page;
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION);
+        } else {
+            launchCapture();
+        }
+    }
+
+    private void launchCapture() {
+        launch(new Intent(this, CaptureActivity.class).putExtra(CaptureActivity.LIMIT,
+                replacement >= 0 ? 1 : PdfWriter.MAX_PAGES - pages.size()), CAMERA);
+    }
+
+    private void launch(Intent intent, int request) {
+        try {
+            startActivityForResult(intent, request);
+        } catch (ActivityNotFoundException unavailable) {
+            status = "Thiết bị không có ứng dụng hỗ trợ thao tác này.";
+            show();
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != CAMERA_PERMISSION) return;
+        if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            launchCapture();
+        } else {
+            status = "Hãy cấp quyền camera để chụp ảnh.";
+            show();
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || data == null) return;
+        if (request == SAVE && pendingSave != null && data.getData() != null) {
+            save(pendingSave, data.getData());
+        } else if (!busy && !draftUnavailable && (request == IMPORT || request == CAMERA)) {
+            List<Uri> sources = new ArrayList<>();
+            if (request == IMPORT) {
+                ClipData selection = data.getClipData();
+                if (selection != null) {
+                    for (int i = 0; i < selection.getItemCount(); i++) sources.add(selection.getItemAt(i).getUri());
+                } else if (data.getData() != null) {
+                    sources.add(data.getData());
+                }
+            } else {
+                List<String> files = data.getStringArrayListExtra(CaptureActivity.IMAGES);
+                if (files != null) {
+                    for (String file : files) {
+                        if (file.matches("[a-f0-9-]{36}\\.jpg")) sources.add(Uri.fromFile(new File(getCacheDir(), file)));
+                    }
+                }
+            }
+            if (!sources.isEmpty()) importPages(sources, replacement, request == CAMERA);
+        }
+    }
+
+    private String sourceName(Uri uri, int index) {
+        if (uri == null || !"content".equals(uri.getScheme())) return "Ảnh " + (index + 1);
+        try (android.database.Cursor result = getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (result != null && result.moveToFirst() && result.getString(0) != null) return result.getString(0);
+        } catch (RuntimeException ignored) {
+            // Providers may expose content without metadata.
+        }
+        return "Ảnh " + (index + 1);
+    }
+
+    private void importPages(List<Uri> sources, int replace, boolean capture) {
+        if (replace >= pages.size()) return;
+        List<Draft.Page> next = new ArrayList<>(pages);
+        List<Draft.Page> added = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        int limit = replace >= 0 ? 1 : PdfWriter.MAX_PAGES - next.size();
+        if (capture) {
+            stagedCapture = sources;
+            stagedReplacement = replace;
+        }
+        busy = true;
+        status = "Đang đọc và căn ảnh…";
+        show();
+        worker.execute(() -> {
+            for (int i = 0; i < sources.size(); i++) {
+                Uri uri = sources.get(i);
+                if (added.size() == limit) {
+                    errors.add("Vượt giới hạn · " + sourceName(uri, i));
+                    continue;
+                }
+                String id = UUID.randomUUID().toString();
+                File file = draft.file(id);
+                try {
+                    File folder = file.getParentFile();
+                    if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Draft directory");
+                    try (InputStream input = getContentResolver().openInputStream(uri)) {
+                        if (input == null) throw new IOException("Image source");
+                        Files.copy(input, file.toPath());
+                    }
+                    float[] crop = PageImages.detect(file);
+                    added.add(new Draft.Page(id, crop == null ? PageGeometry.full() : crop, 0));
+                } catch (IOException | RuntimeException error) {
+                    file.delete();
+                    errors.add("Không đọc được · " + sourceName(uri, i));
+                }
+            }
+            if (!added.isEmpty()) {
+                if (replace >= 0) next.set(replace, added.get(0)); else next.addAll(added);
+            }
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) {
+                    for (Draft.Page page : added) draft.file(page.id()).delete();
+                    return;
+                }
+                busy = false;
+                if (commit(next, added.isEmpty() ? "Chưa thêm được ảnh." : "")) {
+                    if (capture && !added.isEmpty()) {
+                        for (Uri source : sources) new File(source.getPath()).delete();
+                        stagedCapture = null;
+                        show();
+                    }
+                } else {
+                    for (Draft.Page page : added) draft.file(page.id()).delete();
+                }
+                if (!errors.isEmpty() && !isFinishing() && !isDestroyed()) {
+                    new AlertDialog.Builder(this).setTitle("Ảnh chưa được thêm")
+                            .setItems(errors.toArray(new String[0]), null).setPositiveButton("Đóng", null).show();
+                }
+            });
+        });
+    }
+
+    private void edit(int index) {
+        Draft.Page page = pages.get(index);
+        busy = true;
+        status = "Đang mở trang…";
+        show();
+        worker.execute(() -> {
+            try {
+                Bitmap bitmap = PageImages.decode(draft.file(page.id()), 2300);
+                runOnUiThread(() -> {
+                    busy = false;
+                    status = "";
+                    show();
+                    if (!isFinishing() && !isDestroyed()) new PageEditor(this, bitmap, page, index).open();
+                });
+            } catch (IOException | RuntimeException error) {
+                runOnUiThread(() -> {
+                    busy = false;
+                    status = "Không đọc được ảnh trang " + (index + 1) + ".";
+                    show();
+                    if (!isFinishing() && !isDestroyed()) replacementMenu(index);
+                });
+            }
+        });
+    }
+
+    void applyEdit(int index, Draft.Page page) {
+        List<Draft.Page> next = new ArrayList<>(pages);
+        next.set(index, page);
+        commit(next, "");
+    }
+
+    void replacementMenu(int index) {
+        new AlertDialog.Builder(this).setTitle("Thay ảnh trang " + (index + 1))
+                .setItems(new String[]{"Chụp ảnh", "Chọn ảnh"}, (dialog, item) -> {
+                    if (item == 0) capture(index); else pick(index);
+                }).setNegativeButton("Hủy", null).show();
+    }
+
+    void remove(int index) {
+        List<Draft.Page> next = new ArrayList<>(pages);
+        next.remove(index);
+        commit(next, "");
+    }
+
+    private void export() {
+        List<Draft.Page> snapshot = new ArrayList<>(pages);
+        busy = true;
+        status = "Đang tạo PDF…";
+        show();
+        worker.execute(() -> {
+            File folder = ExportProvider.directory(this);
+            String filename = "De-thi-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 8);
+            File temporary = new File(folder, filename + ".part");
+            File completed = new File(folder, filename + ".pdf");
+            try {
+                if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Export directory");
+                try (BufferedOutputStream output = new BufferedOutputStream(new FileOutputStream(temporary))) {
+                    PdfWriter.write(output, snapshot.size(), index -> {
+                        Draft.Page page = snapshot.get(index);
+                        return PageImages.pdfImage(draft.file(page.id()), page);
+                    });
+                }
+                if (!temporary.renameTo(completed)) throw new IOException("Finalize PDF");
+                runOnUiThread(() -> {
+                    busy = false;
+                    status = "Đã tạo PDF · " + snapshot.size() + " trang";
+                    show();
+                    if (!isFinishing() && !isDestroyed()) exportMenu(completed);
+                });
+            } catch (IOException | RuntimeException error) {
+                temporary.delete();
+                runOnUiThread(() -> {
+                    busy = false;
+                    status = "Không xuất được PDF. Bộ đề vẫn còn để thử lại.";
+                    show();
+                });
+            }
+        });
+    }
+
+    private void exportMenu(File file) {
+        new AlertDialog.Builder(this).setTitle("PDF đã sẵn sàng")
+                .setItems(new String[]{"Mở PDF", "Lưu vào thiết bị", "Chia sẻ"}, (dialog, item) -> {
+                    if (item == 0) previewPdf(file);
+                    if (item == 1) {
+                        pendingSave = file;
+                        launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("application/pdf").putExtra(Intent.EXTRA_TITLE, file.getName()), SAVE);
+                    }
+                    if (item == 2) {
+                        Uri uri = Uri.parse("content://" + getPackageName() + ".pdf/" + file.getName());
+                        Intent send = new Intent(Intent.ACTION_SEND).setType("application/pdf")
+                                .putExtra(Intent.EXTRA_STREAM, uri)
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        send.setClipData(ClipData.newRawUri("PDF", uri));
+                        launch(Intent.createChooser(send, "Chia sẻ PDF"), 0);
+                    }
+                }).setNegativeButton("Đóng", null).show();
+    }
+
+    private void save(File file, Uri destination) {
+        busy = true;
+        status = "Đang lưu PDF…";
+        show();
+        worker.execute(() -> {
+            String message;
+            try (OutputStream stream = getContentResolver().openOutputStream(destination, "wt")) {
+                if (stream == null) throw new IOException("PDF destination");
+                Files.copy(file.toPath(), stream);
+                stream.flush();
+                message = "Đã lưu PDF.";
+            } catch (IOException | RuntimeException error) {
+                try {
+                    DocumentsContract.deleteDocument(getContentResolver(), destination);
+                } catch (IOException | RuntimeException ignored) {
+                    // Some providers cannot delete incomplete output through the granted URI.
+                }
+                message = "Không lưu được tại vị trí đã chọn. Hãy chọn nơi khác để thử lại.";
+            }
+            String result = message;
+            runOnUiThread(() -> {
+                busy = false;
+                status = result;
+                show();
+                if (!isFinishing() && !isDestroyed()) exportMenu(file);
+            });
+        });
+    }
+
+    private void previewPdf(File file) {
+        final PdfRenderer renderer;
+        try {
+            ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+            try {
+                renderer = new PdfRenderer(descriptor);
+            } catch (IOException | RuntimeException error) {
+                descriptor.close();
+                throw error;
+            }
+        } catch (IOException | RuntimeException error) {
+            new AlertDialog.Builder(this).setMessage("Không mở được bản xem PDF.").setPositiveButton("Đóng", null).show();
+            return;
+        }
+        Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
+        LinearLayout root = column();
+        Ui.insets(root);
+        LinearLayout toolbar = new LinearLayout(this);
+        TextView count = Ui.text(this, "", 16, Ui.INK, true);
+        count.setGravity(Gravity.CENTER);
+        PagePreview preview = new PagePreview(this);
+        int[] index = {0};
+        Bitmap[] image = {null};
+        Runnable render = () -> {
+            try (PdfRenderer.Page page = renderer.openPage(index[0])) {
+                float scale = 1400f / Math.max(page.getWidth(), page.getHeight());
+                Bitmap next = Bitmap.createBitmap(Math.max(1, Math.round(page.getWidth() * scale)),
+                        Math.max(1, Math.round(page.getHeight() * scale)), Bitmap.Config.ARGB_8888);
+                next.eraseColor(Ui.WHITE);
+                page.render(next, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                preview.display(next, null);
+                if (image[0] != null) image[0].recycle();
+                image[0] = next;
+                count.setText((index[0] + 1) + " / " + renderer.getPageCount());
+            }
+        };
+        action(toolbar, "Trước", false, true, () -> { if (index[0] > 0) { index[0]--; render.run(); } });
+        toolbar.addView(count, new LinearLayout.LayoutParams(0, dp(48), 1));
+        action(toolbar, "Sau", false, true, () -> {
+            if (index[0] + 1 < renderer.getPageCount()) { index[0]++; render.run(); }
+        });
+        action(toolbar, "Đóng", true, true, dialog::dismiss);
+        root.addView(toolbar);
+        root.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
+        dialog.setContentView(root);
+        dialog.setOnDismissListener(closed -> {
+            renderer.close();
+            if (image[0] != null) image[0].recycle();
+            if (!isFinishing() && !isDestroyed()) exportMenu(file);
+        });
+        dialog.show();
+        render.run();
+    }
+}

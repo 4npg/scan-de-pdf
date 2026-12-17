@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+}
+
+android {
+    namespace 'vn.scan.de'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'vn.scan.de'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+def coreClasses = tasks.register('compileCoreChecks', JavaCompile) {
+    source files('../checks/CoreChecks.java',
+            'src/main/java/vn/scan/de/PageGeometry.java',
+            'src/main/java/vn/scan/de/PdfWriter.java')
+    classpath = files()
+    destinationDirectory = layout.buildDirectory.dir('core-checks')
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+def coreChecks = tasks.register('coreChecks', JavaExec) {
+    classpath = files(coreClasses)
+    mainClass = 'vn.scan.de.CoreChecks'
+}
+
+tasks.named('check') {
+    dependsOn coreChecks
+}
