@@ -508,7 +508,7 @@ public final class MainActivity extends Activity {
                 }
             }
             if (!added.isEmpty()) {
-                retryUncroppedPages(added);
+                retryUncroppedPages(added, false);
                 if (replace >= 0) next.set(replace, added.get(0)); else next.addAll(added);
             }
             runOnUiThread(() -> {
@@ -541,7 +541,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void retryUncroppedPages(List<Draft.Page> added) {
+    private void retryUncroppedPages(List<Draft.Page> added, boolean recheck) {
         List<Draft.Page> firstPass = new ArrayList<>(added);
         for (int i = 0; i < firstPass.size(); i++) {
             Draft.Page page = firstPass.get(i);
@@ -557,7 +557,11 @@ public final class MainActivity extends Activity {
                 }
             }
             try {
-                PageImages.Analysis recovered = PageImages.retryCrop(draft.file(page.id()), hints);
+                File file = draft.file(page.id());
+                PageImages.Analysis recovered = recheck ? PageImages.analyze(file) : null;
+                if (recovered == null || java.util.Arrays.equals(recovered.corners(), PageGeometry.full())) {
+                    recovered = PageImages.retryCrop(file, hints);
+                }
                 if (recovered != null) {
                     added.set(i, new Draft.Page(page.id(), recovered.corners(), page.rotation(),
                             page.enhanced(), recovered.blurry()));
@@ -566,6 +570,26 @@ public final class MainActivity extends Activity {
                 // The source already passed import. Keep its first-pass result if retry fails.
             }
         }
+    }
+
+    private void recropDraft(int firstPage) {
+        List<Draft.Page> next = new ArrayList<>(pages);
+        busy = true;
+        status = "Đang dò lại mép giấy…";
+        show();
+        worker.execute(() -> {
+            retryUncroppedPages(next, true);
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                busy = false;
+                if (next.equals(pages)) {
+                    status = "Chưa đủ dấu hiệu để tự cắt các trang còn lại.";
+                    show();
+                } else if (commit(next, "")) {
+                    previewDraft(firstPage);
+                }
+            });
+        });
     }
 
     private void edit(int index) {
@@ -790,6 +814,12 @@ public final class MainActivity extends Activity {
         if (draftPreview) {
             LinearLayout output = new LinearLayout(this);
             output.setPadding(dp(12), 0, dp(12), dp(10));
+            if (draftPages.stream().anyMatch(Draft.Page::needsCropReview)) {
+                action(output, "Tự căn lại", false, true, () -> {
+                    dialog.dismiss();
+                    recropDraft(index[0]);
+                });
+            }
             action(output, "Xuất PDF A4", true, true, () -> {
                 dialog.dismiss();
                 export();

@@ -52,6 +52,7 @@ public final class CoreChecks {
         checkWideAngleCrop();
         checkCropRetry();
         checkTopSheet();
+        checkColorBoundary();
         checkBlur();
         check(!PageGeometry.valid(new float[]{0, 0, 1, 1, 1, 0, 0, 1}), "crossed crop");
         check(PageGeometry.valid(new float[]{0,0, 1,0, 1,1, 0,1}), "original crop");
@@ -240,5 +241,36 @@ public final class CoreChecks {
         int color = photo[91 * width + 48];
         check((color & 255) > (color >> 8 & 255) && (color >> 8 & 255) > (color >> 16 & 255),
                 "color ordering stays intact");
+
+        int paper = 225;
+        int fadedInk = 178;
+        Arrays.fill(photo, 0xff000000 | paper * 0x010101);
+        Arrays.fill(photo, 90 * width + 30, 90 * width + 100, 0xff000000 | fadedInk * 0x010101);
+        ImageEnhancer.apply(width, height, new ImageEnhancer.Rows() {
+            @Override public void read(int y, int[] row) { System.arraycopy(photo, y * width, row, 0, width); }
+            @Override public void write(int y, int[] row) { System.arraycopy(row, 0, photo, y * width, width); }
+        });
+        check((photo[89 * width + 52] & 255) - (photo[90 * width + 52] & 255) >= 76,
+                "faded fine ink gains contrast against nearby paper");
+    }
+
+    private static void checkColorBoundary() {
+        int width = 290, height = 384;
+        int[] pixels = new int[width * height];
+        Arrays.fill(pixels, 0xffffee99);
+        int[] xs = {61, 255, 241, 38};
+        int[] ys = {55, 79, 350, 345};
+        java.awt.Polygon paper = new java.awt.Polygon(xs, ys, 4);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                if (paper.contains(x, y)) pixels[y * width + x] = 0xffd6eeff;
+            }
+        }
+        float[] crop = PageGeometry.detect(pixels, width, height);
+        check(crop != null, "tinted page against wood with similar luminance");
+        for (int i = 0; i < 4; i++) {
+            check(Math.abs(crop[i * 2] * (width - 1) - xs[i]) < 9
+                    && Math.abs(crop[i * 2 + 1] * (height - 1) - ys[i]) < 9, "color boundary corner " + i);
+        }
     }
 }

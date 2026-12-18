@@ -53,7 +53,7 @@ final class ImageEnhancer {
                 float background = mix(upper, lower, down);
                 int color = line[x];
                 float relative = luma(color) / background;
-                float gain = 251f / background * (.68f + .32f * Math.min(1f, relative));
+                float gain = 250f / background * (.52f + .48f * Math.min(1f, relative));
                 line[x] = (color & 0xff000000) | channel((color >>> 16) & 255, gain) << 16
                         | channel((color >>> 8) & 255, gain) << 8 | channel(color & 255, gain);
             }
@@ -63,30 +63,27 @@ final class ImageEnhancer {
     }
 
     private static void sharpen(int width, int height, Rows pixels) {
-        if (width < 3 || height < 3) return;
-        int[] above = new int[width];
-        int[] row = new int[width];
-        int[] below = new int[width];
+        int radius = Math.max(1, Math.min(3, (Math.max(width, height) + 650) / 1100));
+        if (Math.min(width, height) <= 2 * radius) return;
+        int[][] window = new int[2 * radius + 1][width];
         int[] output = new int[width];
-        pixels.read(0, above);
-        pixels.read(1, row);
-        for (int y = 1; y < height - 1; y++) {
-            pixels.read(y + 1, below);
-            output[0] = row[0];
-            output[width - 1] = row[width - 1];
-            for (int x = 1; x < width - 1; x++) {
+        for (int y = 0; y < 2 * radius; y++) pixels.read(y, window[y]);
+        for (int y = radius; y < height - radius; y++) {
+            int[] above = window[(y - radius) % window.length];
+            int[] row = window[y % window.length];
+            int[] below = window[(y + radius) % window.length];
+            pixels.read(y + radius, below);
+            System.arraycopy(row, 0, output, 0, radius);
+            System.arraycopy(row, width - radius, output, width - radius, radius);
+            for (int x = radius; x < width - radius; x++) {
                 int color = row[x];
-                int neighbors = (luma(above[x]) + luma(below[x]) + luma(row[x - 1]) + luma(row[x + 1])) / 4;
+                int neighbors = (luma(above[x]) + luma(below[x]) + luma(row[x - radius]) + luma(row[x + radius])) / 4;
                 int detail = luma(color) - neighbors;
-                int change = Math.abs(detail) < 4 ? 0 : Math.max(-18, Math.min(18, detail / 2));
+                int change = Math.abs(detail) < 4 ? 0 : Math.max(-28, Math.min(12, detail * 3 / 4));
                 output[x] = (color & 0xff000000) | shift(color >>> 16, change) << 16
                         | shift(color >>> 8, change) << 8 | shift(color, change);
             }
             pixels.write(y, output);
-            int[] reusable = above;
-            above = row;
-            row = below;
-            below = reusable;
         }
     }
 

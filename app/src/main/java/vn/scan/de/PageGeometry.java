@@ -33,11 +33,39 @@ final class PageGeometry {
         if (Math.min(width, height) < 36) return null;
         float[] standard = fit(luminance(pixels), width, height, null, 16);
         float[] stacked = StackedPage.detect(pixels, width, height);
-        if (stacked == null) return standard;
+        if (stacked == null) return standard == null ? detectByColor(pixels, width, height) : standard;
         if (standard == null) return stacked;
         boolean sameTop = Math.abs(standard[0] - stacked[0]) < .055f && Math.abs(standard[1] - stacked[1]) < .045f
                 && Math.abs(standard[2] - stacked[2]) < .055f && Math.abs(standard[3] - stacked[3]) < .045f;
         return sameTop && stacked[5] < standard[5] - .025f && stacked[7] < standard[7] - .025f ? stacked : standard;
+    }
+
+    private static float[] detectByColor(int[] pixels, int width, int height) {
+        int[] chroma = new int[pixels.length];
+        for (int i = 0; i < pixels.length; i++) {
+            int color = pixels[i];
+            // Paper and warm backgrounds can have the same brightness while differing in red and green.
+            chroma[i] = 510 + 2 * ((color >>> 8 & 255) - (color >>> 16 & 255));
+        }
+        float[] crop = fit(chroma, width, height, null, 16);
+        if (crop == null) return null;
+        int paper = 0;
+        for (int row = 1; row <= 5; row++) {
+            float acrossY = row / 6f;
+            for (int column = 1; column <= 5; column++) {
+                float acrossX = column / 6f;
+                float topX = crop[0] + (crop[2] - crop[0]) * acrossX;
+                float topY = crop[1] + (crop[3] - crop[1]) * acrossX;
+                float bottomX = crop[6] + (crop[4] - crop[6]) * acrossX;
+                float bottomY = crop[7] + (crop[5] - crop[7]) * acrossX;
+                int color = sample(pixels, width, height, (width - 1) * (topX + (bottomX - topX) * acrossY),
+                        (height - 1) * (topY + (bottomY - topY) * acrossY));
+                int red = color >>> 16 & 255, green = color >>> 8 & 255, blue = color & 255;
+                int low = Math.min(red, Math.min(green, blue));
+                if (low >= 110 && Math.max(red, Math.max(green, blue)) - low <= 72) paper++;
+            }
+        }
+        return paper >= 18 ? crop : null;
     }
 
     static float[] retry(int[] pixels, int width, int height, List<float[]> hints) {
