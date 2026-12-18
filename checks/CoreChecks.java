@@ -15,6 +15,11 @@ public final class CoreChecks {
     }
 
     public static void main(String[] args) throws IOException {
+        checkEnhancement();
+        check(PageGeometry.swipe(-90, 20, 64) == 1, "swipe left advances");
+        check(PageGeometry.swipe(90, -20, 64) == -1, "swipe right goes back");
+        check(PageGeometry.swipe(60, 0, 64) == 0 && PageGeometry.swipe(-90, 70, 64) == 0,
+                "short and diagonal gestures do not turn pages");
         int width = 160;
         int height = 180;
         int[] pixels = new int[width * height];
@@ -95,5 +100,33 @@ public final class CoreChecks {
             check("unreadable".equals(expected.getMessage()), "original failure");
         }
         System.out.println("Core checks passed");
+    }
+
+    private static void checkEnhancement() {
+        int width = 320, height = 240;
+        int[] photo = new int[width * height];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int paper = (x < width / 2 ? 78 : 172) + y / 5;
+                int gray = y % 17 == 0 ? paper * 36 / 100 : paper;
+                photo[y * width + x] = 0xff000000 | gray * 0x010101;
+            }
+        }
+        photo[91 * width + 48] = 0xff274982;
+        ImageEnhancer.apply(width, height, new ImageEnhancer.Rows() {
+            @Override public void read(int y, int[] row) { System.arraycopy(photo, y * width, row, 0, width); }
+            @Override public void write(int y, int[] row) { System.arraycopy(row, 0, photo, y * width, width); }
+        });
+        for (int y : new int[]{18, 120, 222}) {
+            int shadow = photo[y * width + 48] & 255;
+            int lit = photo[y * width + 272] & 255;
+            check(shadow >= 238 && lit >= 238 && Math.abs(shadow - lit) <= 6, "paper bright on both sides");
+        }
+        for (int x : new int[]{48, 272}) {
+            check((photo[102 * width + x] & 255) < 90, "fine text stays dark");
+        }
+        int color = photo[91 * width + 48];
+        check((color & 255) > (color >> 8 & 255) && (color >> 8 & 255) > (color >> 16 & 255),
+                "color ordering stays intact");
     }
 }

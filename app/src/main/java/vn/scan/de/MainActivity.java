@@ -22,6 +22,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -207,6 +208,17 @@ public final class MainActivity extends Activity {
             listHeader.setGravity(Gravity.CENTER_VERTICAL);
             TextView section = Ui.text(this, "Các trang", 18, Ui.INK, true);
             listHeader.addView(section, new LinearLayout.LayoutParams(0, -2, 1));
+            boolean allEnhanced = pages.stream().allMatch(Draft.Page::enhanced);
+            Button enhance = Ui.button(this, allEnhanced ? "Tắt làm rõ" : "Làm rõ cả bộ", false);
+            enhance.setEnabled(!busy && stagedCapture == null);
+            enhance.setOnClickListener(view -> {
+                List<Draft.Page> next = new ArrayList<>(pages.size());
+                for (Draft.Page page : pages) {
+                    next.add(new Draft.Page(page.id(), page.corners(), page.rotation(), !allEnhanced));
+                }
+                commit(next, allEnhanced ? "Đã tắt làm rõ cho cả bộ." : "Đã bật làm rõ cho cả bộ.");
+            });
+            listHeader.addView(enhance, new LinearLayout.LayoutParams(dp(110), dp(48)));
             Button clear = Ui.button(this, "Xóa bộ đề", false);
             clear.setEnabled(!busy && stagedCapture == null);
             clear.setOnClickListener(view -> confirmClear());
@@ -214,7 +226,14 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams listHeaderSize = new LinearLayout.LayoutParams(-1, -2);
             listHeaderSize.bottomMargin = dp(10);
             list.addView(listHeader, listHeaderSize);
-            for (int i = 0; i < pages.size(); i++) addRow(i);
+            int columns = getResources().getConfiguration().screenWidthDp >= 600 ? 3 : 2;
+            GridLayout grid = new GridLayout(this);
+            grid.setColumnCount(columns);
+            list.addView(grid);
+            for (int i = 0; i < pages.size(); i++) addTile(grid, i, columns);
+            for (int i = pages.size(); i % columns != 0; i++) {
+                grid.addView(new View(this), tileSize(i, columns));
+            }
         }
         if (scrollY > 0) {
             ScrollView current = scroll;
@@ -239,19 +258,30 @@ public final class MainActivity extends Activity {
         return button;
     }
 
-    private void addRow(int index) {
+    private GridLayout.LayoutParams tileSize(int index, int columns) {
+        GridLayout.LayoutParams size = new GridLayout.LayoutParams(GridLayout.spec(index / columns),
+                GridLayout.spec(index % columns, 1f));
+        size.width = 0;
+        size.height = dp(198);
+        size.setMargins(dp(4), 0, dp(4), dp(8));
+        return size;
+    }
+
+    private void addTile(GridLayout grid, int index, int columns) {
         Draft.Page page = pages.get(index);
-        LinearLayout row = new LinearLayout(this);
+        LinearLayout row = column();
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+        row.setPadding(dp(8), dp(8), dp(8), dp(4));
         row.setBackground(Ui.shape(this, Ui.WHITE, 16));
-        LinearLayout.LayoutParams rowSize = new LinearLayout.LayoutParams(-1, dp(88));
-        rowSize.bottomMargin = dp(8);
-        list.addView(row, rowSize);
+        grid.addView(row, tileSize(index, columns));
         ImageView thumbnail = new ImageView(this);
         thumbnail.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        thumbnail.setBackground(Ui.shape(this, 0xfff8faf7, 3));
-        row.addView(thumbnail, new LinearLayout.LayoutParams(dp(50), dp(71)));
+        android.graphics.drawable.GradientDrawable paper = Ui.shape(this, Ui.WHITE, 2);
+        paper.setStroke(dp(1), Ui.SOFT);
+        thumbnail.setBackground(paper);
+        LinearLayout.LayoutParams paperSize = new LinearLayout.LayoutParams(dp(96), dp(136));
+        paperSize.gravity = Gravity.CENTER_HORIZONTAL;
+        row.addView(thumbnail, paperSize);
         Thumbnail cached = thumbnails.get(page.id());
         if (cached != null && cached.page == page) {
             thumbnail.setImageBitmap(cached.image);
@@ -259,7 +289,7 @@ public final class MainActivity extends Activity {
             worker.execute(() -> {
                 try {
                     Bitmap original = PageImages.decode(draft.file(page.id()), 180);
-                    Bitmap image = PageImages.render(original, page.corners(), page.rotation());
+                    Bitmap image = PageImages.render(original, page.corners(), page.rotation(), page.enhanced());
                     if (original != image) original.recycle();
                     runOnUiThread(() -> {
                         if (pages.contains(page)) {
@@ -273,13 +303,16 @@ public final class MainActivity extends Activity {
             });
         }
         TextView label = Ui.text(this, "Trang " + (index + 1), 17, Ui.INK, true);
-        label.setPadding(dp(12), 0, dp(4), 0);
-        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        label.setPadding(dp(4), 0, dp(4), 0);
+        LinearLayout controls = new LinearLayout(this);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(controls, new LinearLayout.LayoutParams(-1, dp(48)));
+        controls.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         Button grip = Ui.button(this, "↕", false);
         grip.setContentDescription("Đổi thứ tự trang " + (index + 1));
-        row.addView(grip, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        controls.addView(grip, new LinearLayout.LayoutParams(dp(48), dp(48)));
         if (busy || stagedCapture != null) return;
-        row.setOnClickListener(view -> edit(index));
+        row.setOnClickListener(view -> previewDraft(index));
         grip.setOnClickListener(view -> new AlertDialog.Builder(this).setTitle("Di chuyển trang " + (index + 1))
                 .setSingleChoiceItems(pageNumbers(), index, (dialog, target) -> {
                     dialog.dismiss();
@@ -468,7 +501,7 @@ public final class MainActivity extends Activity {
                         Files.copy(input, file.toPath());
                     }
                     float[] crop = PageImages.detect(file);
-                    added.add(new Draft.Page(id, crop == null ? PageGeometry.full() : crop, 0));
+                    added.add(new Draft.Page(id, crop == null ? PageGeometry.full() : crop, 0, true));
                 } catch (IOException | RuntimeException error) {
                     file.delete();
                     errors.add("Không đọc được · " + sourceName(uri, i));
@@ -483,7 +516,8 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 busy = false;
-                if (commit(next, added.isEmpty() ? "Chưa thêm được ảnh." : "")) {
+                boolean saved = commit(next, added.isEmpty() ? "Chưa thêm được ảnh." : "");
+                if (saved) {
                     if (capture && !added.isEmpty()) {
                         for (Uri source : sources) new File(source.getPath()).delete();
                         stagedCapture = null;
@@ -492,10 +526,16 @@ public final class MainActivity extends Activity {
                 } else {
                     for (Draft.Page page : added) draft.file(page.id()).delete();
                 }
+                Runnable review = () -> {
+                    if (saved && !added.isEmpty() && !isFinishing() && !isDestroyed()) {
+                        previewDraft(replace >= 0 ? replace : next.size() - added.size());
+                    }
+                };
                 if (!errors.isEmpty() && !isFinishing() && !isDestroyed()) {
                     new AlertDialog.Builder(this).setTitle("Ảnh chưa được thêm")
-                            .setItems(errors.toArray(new String[0]), null).setPositiveButton("Đóng", null).show();
-                }
+                            .setItems(errors.toArray(new String[0]), null).setPositiveButton("Đóng", null)
+                            .setOnDismissListener(dialog -> review.run()).show();
+                } else review.run();
             });
         });
     }
@@ -528,7 +568,7 @@ public final class MainActivity extends Activity {
     void applyEdit(int index, Draft.Page page) {
         List<Draft.Page> next = new ArrayList<>(pages);
         next.set(index, page);
-        commit(next, "");
+        if (commit(next, "")) previewDraft(index);
     }
 
     void replacementMenu(int index) {
@@ -630,13 +670,17 @@ public final class MainActivity extends Activity {
     }
 
     private void previewDraft() {
+        previewDraft(0);
+    }
+
+    void previewDraft(int firstPage) {
         List<Draft.Page> snapshot = new ArrayList<>(pages);
-        previewPages(snapshot.size(), true, index -> {
+        previewPages(snapshot.size(), firstPage, true, index -> {
             Draft.Page page = snapshot.get(index);
             Bitmap original = PageImages.decode(draft.file(page.id()), 2000);
             Bitmap corrected = null;
             try {
-                corrected = PageImages.render(original, page.corners(), page.rotation());
+                corrected = PageImages.render(original, page.corners(), page.rotation(), page.enhanced());
                 return corrected;
             } finally {
                 if (corrected != original) original.recycle();
@@ -658,7 +702,7 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setMessage("Không mở được bản xem PDF.").setPositiveButton("Đóng", null).show();
             return;
         }
-        previewPages(renderer.getPageCount(), false, index -> {
+        previewPages(renderer.getPageCount(), 0, false, index -> {
             synchronized (renderer) {
                 try (PdfRenderer.Page page = renderer.openPage(index)) {
                     float scale = 1400f / Math.max(page.getWidth(), page.getHeight());
@@ -685,7 +729,7 @@ public final class MainActivity extends Activity {
         Bitmap load(int index) throws IOException;
     }
 
-    private void previewPages(int total, boolean draftPreview, PreviewSource source,
+    private void previewPages(int total, int firstPage, boolean draftPreview, PreviewSource source,
             java.util.function.IntConsumer editPage, Runnable release, Runnable afterClose) {
         Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
         LinearLayout root = column();
@@ -706,7 +750,7 @@ public final class MainActivity extends Activity {
         root.addView(count, new LinearLayout.LayoutParams(-1, dp(32)));
         LinearLayout pager = new LinearLayout(this);
         pager.setPadding(dp(12), 0, dp(12), dp(10));
-        int[] index = {0};
+        int[] index = {firstPage};
         Bitmap[] image = {null};
         Button previous = action(pager, "Trang trước", false, false, () -> {});
         if (editPage != null) {
@@ -716,6 +760,16 @@ public final class MainActivity extends Activity {
             });
         }
         Button next = action(pager, "Trang sau", false, false, () -> {});
+        if (draftPreview) {
+            LinearLayout output = new LinearLayout(this);
+            output.setPadding(dp(12), 0, dp(12), dp(10));
+            action(output, "Xuất PDF A4", true, true, () -> {
+                dialog.dismiss();
+                export();
+            });
+            root.addView(pager);
+            root.addView(output);
+        } else root.addView(pager);
         Runnable render = () -> {
             int selected = index[0];
             count.setText("Đang mở trang " + (selected + 1) + " / " + total + "…");
@@ -750,7 +804,10 @@ public final class MainActivity extends Activity {
         };
         previous.setOnClickListener(view -> { index[0]--; render.run(); });
         next.setOnClickListener(view -> { index[0]++; render.run(); });
-        root.addView(pager);
+        preview.onPageSwipe(direction -> {
+            Button target = direction < 0 ? previous : next;
+            if (target.isEnabled()) target.performClick();
+        });
         dialog.setContentView(root);
         dialog.setOnDismissListener(closed -> {
             if (release != null) {

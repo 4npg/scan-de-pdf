@@ -16,7 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class Draft {
-    record Page(String id, float[] corners, int rotation) {}
+    record Page(String id, float[] corners, int rotation, boolean enhanced) {}
 
     private final File directory;
     private final File index;
@@ -47,7 +47,7 @@ final class Draft {
                 if (!PageGeometry.valid(corners) || rotation < 0 || rotation >= 360 || rotation % 90 != 0) {
                     throw new IOException("Invalid page geometry");
                 }
-                pages.add(new Page(id, corners, rotation));
+                pages.add(new Page(id, corners, rotation, entry.optBoolean("enhanced", false)));
             }
         } catch (JSONException | IllegalArgumentException invalid) {
             throw new IOException(invalid);
@@ -61,7 +61,8 @@ final class Draft {
             for (Page page : pages) {
                 JSONArray corners = new JSONArray();
                 for (float point : page.corners) corners.put(point);
-                array.put(new JSONObject().put("id", page.id).put("rotation", page.rotation).put("corners", corners));
+                array.put(new JSONObject().put("id", page.id).put("rotation", page.rotation)
+                        .put("corners", corners).put("enhanced", page.enhanced));
             }
         } catch (JSONException invalid) {
             throw new IOException(invalid);

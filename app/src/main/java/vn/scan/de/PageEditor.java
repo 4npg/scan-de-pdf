@@ -17,10 +17,12 @@ final class PageEditor {
     private final PagePreview preview;
     private final TextView hint;
     private Button toggle;
+    private Button enhance;
     private Bitmap corrected;
     private float[] corners;
     private int rotation;
     private boolean cutting;
+    private boolean enhanced;
 
     PageEditor(MainActivity activity, Bitmap original, Draft.Page page, int index) {
         this.activity = activity;
@@ -29,6 +31,7 @@ final class PageEditor {
         this.index = index;
         corners = page.corners().clone();
         rotation = page.rotation();
+        enhanced = page.enhanced();
         dialog = new Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar);
         preview = new PagePreview(activity);
         hint = Ui.text(activity, "", 14, Ui.MUTED, false);
@@ -43,10 +46,13 @@ final class PageEditor {
         TextView title = Ui.text(activity, "Trang " + (index + 1), 22, Ui.INK, true);
         title.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(title, new LinearLayout.LayoutParams(0, -1, 1));
-        add(header, "Hủy", false, dialog::dismiss);
+        add(header, "Hủy", false, () -> {
+            dialog.dismiss();
+            activity.previewDraft(index);
+        });
         add(header, "Lưu", true, () -> {
             dialog.dismiss();
-            activity.applyEdit(index, new Draft.Page(page.id(), corners.clone(), rotation));
+            activity.applyEdit(index, new Draft.Page(page.id(), corners.clone(), rotation, enhanced));
         });
         root.addView(header);
         hint.setPadding(dp(16), dp(4), dp(16), dp(10));
@@ -65,11 +71,17 @@ final class PageEditor {
         add(edits, "Ảnh gốc", false, () -> {
             corners = PageGeometry.full();
             rotation = 0;
+            enhanced = false;
             cutting = false;
             refresh();
         });
         root.addView(edits);
         LinearLayout options = row();
+        enhance = add(options, "Làm rõ", false, () -> {
+            enhanced = !enhanced;
+            cutting = false;
+            refresh();
+        });
         add(options, "Thay ảnh", false, () -> {
             dialog.dismiss();
             activity.replacementMenu(index);
@@ -92,9 +104,10 @@ final class PageEditor {
 
     private void refresh() {
         if (corrected != null && corrected != original) corrected.recycle();
-        corrected = cutting ? null : PageImages.render(original, corners, rotation);
+        corrected = cutting ? null : PageImages.render(original, corners, rotation, enhanced);
         preview.display(cutting ? original : corrected, cutting ? corners : null, !cutting);
         toggle.setText(cutting ? "Xem trước" : "Cắt mép");
+        enhance.setText(enhanced ? "Tắt làm rõ" : "Làm rõ");
         hint.setText(cutting ? "Kéo bốn góc để chỉnh mép giấy." : "Xem trên khung A4 · Chụm hai ngón để phóng to.");
     }
 

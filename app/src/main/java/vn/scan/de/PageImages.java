@@ -42,7 +42,7 @@ final class PageImages {
         Bitmap original = decode(file, 3200);
         Bitmap corrected = original;
         try {
-            corrected = render(original, page.corners(), page.rotation());
+            corrected = render(original, page.corners(), page.rotation(), page.enhanced());
             ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
             if (!corrected.compress(Bitmap.CompressFormat.JPEG, 96, jpeg)) throw new IOException("JPEG");
             return new PdfWriter.Image(corrected.getWidth(), corrected.getHeight(), jpeg.toByteArray());
@@ -52,8 +52,8 @@ final class PageImages {
         }
     }
 
-    static Bitmap render(Bitmap original, float[] corners, int rotation) {
-        if (rotation == 0 && !original.hasAlpha() && Arrays.equals(corners, PageGeometry.full())) {
+    static Bitmap render(Bitmap original, float[] corners, int rotation, boolean enhanced) {
+        if (!enhanced && rotation == 0 && !original.hasAlpha() && Arrays.equals(corners, PageGeometry.full())) {
             return original;
         }
         float[] source = corners.clone();
@@ -74,6 +74,16 @@ final class PageImages {
         Bitmap result = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888);
         result.eraseColor(Color.WHITE);
         new Canvas(result).drawBitmap(original, transform, new Paint(Paint.FILTER_BITMAP_FLAG));
+        if (enhanced) {
+            ImageEnhancer.apply(outWidth, outHeight, new ImageEnhancer.Rows() {
+                @Override public void read(int y, int[] row) {
+                    result.getPixels(row, 0, outWidth, 0, y, outWidth, 1);
+                }
+                @Override public void write(int y, int[] row) {
+                    result.setPixels(row, 0, outWidth, 0, y, outWidth, 1);
+                }
+            });
+        }
         return result;
     }
 

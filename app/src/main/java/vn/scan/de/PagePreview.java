@@ -24,6 +24,13 @@ final class PagePreview extends View {
     private PdfWriter.Fit paperFit;
     private int handle = -1;
     private float zoom = 1, offsetX, offsetY, lastX, lastY;
+    private float downX, downY;
+    private boolean pageSwipe;
+    private java.util.function.IntConsumer pageChange;
+
+    void onPageSwipe(java.util.function.IntConsumer pageChange) {
+        this.pageChange = pageChange;
+    }
 
     PagePreview(Context context) {
         super(context);
@@ -133,12 +140,22 @@ final class PagePreview extends View {
         float x = event.getX();
         float y = event.getY();
         if (corners == null) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                downX = x;
+                downY = y;
+                pageSwipe = zoom == 1 && pageChange != null;
+            }
+            if (event.getPointerCount() > 1) pageSwipe = false;
             pinch.onTouchEvent(event);
             if (event.getActionMasked() == MotionEvent.ACTION_MOVE && event.getPointerCount() == 1 && !pinch.isInProgress()) {
                 offsetX += x - lastX;
                 offsetY += y - lastY;
                 clampOffset();
                 invalidate();
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_UP && pageSwipe) {
+                int direction = PageGeometry.swipe(x - downX, y - downY, Ui.dp(getContext(), 64));
+                if (direction != 0) pageChange.accept(direction);
             }
         } else if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
             double distance = Ui.dp(getContext(), 36);

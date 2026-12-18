@@ -4,6 +4,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class PageGeometry {
+    static int swipe(float dx, float dy, float minimum) {
+        if (Math.abs(dx) < minimum || Math.abs(dx) <= 1.5f * Math.abs(dy)) return 0;
+        return dx < 0 ? 1 : -1;
+    }
+
     static float[] full() {
         return new float[]{0, 0, 1, 0, 1, 1, 0, 1};
     }

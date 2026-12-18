@@ -10,8 +10,8 @@ android {
         applicationId 'vn.scan.de'
         minSdk 28
         targetSdk 35
-        versionCode 2
-        versionName '1.1'
+        versionCode 4
+        versionName '1.3'
     }
 
     compileOptions {
@@ -23,6 +23,7 @@ android {
 def coreClasses = tasks.register('compileCoreChecks', JavaCompile) {
     source files('../checks/CoreChecks.java',
             'src/main/java/vn/scan/de/PageGeometry.java',
+            'src/main/java/vn/scan/de/ImageEnhancer.java',
             'src/main/java/vn/scan/de/PdfWriter.java')
     classpath = files()
     destinationDirectory = layout.buildDirectory.dir('core-checks')

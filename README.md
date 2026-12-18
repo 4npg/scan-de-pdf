@@ -5,8 +5,8 @@
 ## Sử dụng
 
 1. Chọn **Chọn nhiều ảnh** để nhập cả bộ cùng lúc, hoặc chọn **Chụp ảnh**. Có thể dùng cả hai trong cùng bộ đề. Nếu dùng trình chọn tệp, nhấn giữ ảnh đầu tiên để chọn thêm ảnh.
-2. Chạm vào một trang để chỉnh khung cắt, xoay, phóng to hoặc thay ảnh. Giữ nút ↕ để kéo trang. Chạm nút ↕ để chọn trực tiếp vị trí.
-3. Chạm **Xem đề A4** để lật qua từng trang trước khi xuất. Ảnh tự căn giữa và vừa trang A4 dọc, giữ nguyên tỷ lệ.
+2. Sau khi nhập, app cân sáng theo từng vùng và mở bản xem đề. Vuốt ngang để lật trang và chọn **Chỉnh trang** để cắt mép, xoay, bật hoặc tắt làm rõ, hoặc thay ảnh. Có thể bật hoặc tắt làm rõ cho cả bộ trong danh sách trang.
+3. Chọn trang trong lưới hoặc bấm **Xem đề A4** để mở lại bản xem. Ảnh tự căn giữa và vừa trang A4 dọc, giữ nguyên tỷ lệ. Giữ nút ↕ để kéo trang hoặc bấm nút này để chọn vị trí.
 4. Chạm **Xuất PDF**, sau đó mở, lưu hoặc chia sẻ file. Bản nháp lưu trên thiết bị. Chọn **Xóa bộ đề** khi muốn bắt đầu lại.
 
 ## Build
