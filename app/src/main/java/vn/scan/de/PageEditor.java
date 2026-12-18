@@ -32,6 +32,7 @@ final class PageEditor {
         corners = page.corners().clone();
         rotation = page.rotation();
         enhanced = page.enhanced();
+        cutting = page.needsCropReview();
         dialog = new Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar);
         preview = new PagePreview(activity);
         hint = Ui.text(activity, "", 14, Ui.MUTED, false);
@@ -52,7 +53,7 @@ final class PageEditor {
         });
         add(header, "Lưu", true, () -> {
             dialog.dismiss();
-            activity.applyEdit(index, new Draft.Page(page.id(), corners.clone(), rotation, enhanced));
+            activity.applyEdit(index, new Draft.Page(page.id(), corners.clone(), rotation, enhanced, page.blurry()));
         });
         root.addView(header);
         hint.setPadding(dp(16), dp(4), dp(16), dp(10));

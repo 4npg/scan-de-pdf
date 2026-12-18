@@ -59,6 +59,63 @@ final class ImageEnhancer {
             }
             pixels.write(y, line);
         }
+        sharpen(width, height, pixels);
+    }
+
+    private static void sharpen(int width, int height, Rows pixels) {
+        if (width < 3 || height < 3) return;
+        int[] above = new int[width];
+        int[] row = new int[width];
+        int[] below = new int[width];
+        int[] output = new int[width];
+        pixels.read(0, above);
+        pixels.read(1, row);
+        for (int y = 1; y < height - 1; y++) {
+            pixels.read(y + 1, below);
+            output[0] = row[0];
+            output[width - 1] = row[width - 1];
+            for (int x = 1; x < width - 1; x++) {
+                int color = row[x];
+                int neighbors = (luma(above[x]) + luma(below[x]) + luma(row[x - 1]) + luma(row[x + 1])) / 4;
+                int detail = luma(color) - neighbors;
+                int change = Math.abs(detail) < 4 ? 0 : Math.max(-18, Math.min(18, detail / 2));
+                output[x] = (color & 0xff000000) | shift(color >>> 16, change) << 16
+                        | shift(color >>> 8, change) << 8 | shift(color, change);
+            }
+            pixels.write(y, output);
+            int[] reusable = above;
+            above = row;
+            row = below;
+            below = reusable;
+        }
+    }
+
+    static boolean isBlurry(int[] pixels, int width, int height) {
+        long fine = 0;
+        long broad = 0;
+        int edges = 0;
+        int marginX = Math.max(3, width / 12);
+        int marginY = Math.max(3, height / 12);
+        for (int y = marginY; y < height - marginY; y += 2) {
+            for (int x = marginX; x < width - marginX; x += 2) {
+                int center = y * width + x;
+                int horizontal = luma(pixels[center + 3]) - luma(pixels[center - 3]);
+                int vertical = luma(pixels[center + 3 * width]) - luma(pixels[center - 3 * width]);
+                int step = Math.abs(horizontal) >= Math.abs(vertical) ? 1 : width;
+                int wide = Math.max(Math.abs(horizontal), Math.abs(vertical));
+                if (wide < 20) continue;
+                int narrow = luma(pixels[center + step]) - luma(pixels[center - step]);
+                broad += wide * wide;
+                fine += narrow * narrow;
+                edges++;
+            }
+        }
+        // Broad, low-detail transitions carry much less energy at the shorter sampling distance.
+        return edges >= 48 && fine * 100 < broad * 18;
+    }
+
+    private static int shift(int channel, int change) {
+        return Math.max(0, Math.min(255, (channel & 255) + change));
     }
 
     private static int luma(int argb) {

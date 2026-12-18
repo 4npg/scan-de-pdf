@@ -46,8 +46,49 @@ final class PageGeometry {
         corner(points, 2, right, top, width, height);
         corner(points, 4, right, bottom, width, height);
         corner(points, 6, left, bottom, width, height);
-        if (!valid(points) || points[2] - points[0] < .36f || points[7] - points[1] < .36f) return null;
-        return points;
+        if (!valid(points) || points[2] - points[0] < .19f || points[7] - points[1] < .24f) return null;
+        for (int i = 0; i < 8; i += 2) {
+            if (!supportedSide(gray, width, height, points, i)) return null;
+        }
+        float centerX = (points[0] + points[2] + points[4] + points[6]) / 4;
+        float centerY = (points[1] + points[3] + points[5] + points[7]) / 4;
+        for (int i = 0; i < 8; i += 2) {
+            points[i] = clamp(points[i] + .025f * (points[i] - centerX));
+            points[i + 1] = clamp(points[i + 1] + .025f * (points[i + 1] - centerY));
+        }
+        return valid(points) ? points : null;
+    }
+
+    private static float clamp(float coordinate) {
+        return Math.max(0f, Math.min(1f, coordinate));
+    }
+
+    private static boolean supportedSide(int[] gray, int width, int height, float[] corners, int start) {
+        int end = (start + 2) % 8;
+        float x = corners[start] * (width - 1);
+        float y = corners[start + 1] * (height - 1);
+        float dx = corners[end] * (width - 1) - x;
+        float dy = corners[end + 1] * (height - 1) - y;
+        float length = (float) Math.hypot(dx, dy);
+        float distance = Math.max(3f, Math.min(width, height) * .017f);
+        float nx = -dy * distance / length;
+        float ny = dx * distance / length;
+        int support = 0;
+        for (int i = 1; i < 16; i++) {
+            float sx = x + dx * i / 16;
+            float sy = y + dy * i / 16;
+            int inside = sample(gray, width, height, sx + nx, sy + ny);
+            int outside = sample(gray, width, height, sx - nx, sy - ny);
+            int farther = sample(gray, width, height, sx - 2 * nx, sy - 2 * ny);
+            if (outside >= 0 && farther >= 0 && inside - Math.max(outside, farther) >= 12) support++;
+        }
+        return support >= 9;
+    }
+
+    private static int sample(int[] gray, int width, int height, float x, float y) {
+        int ix = Math.round(x);
+        int iy = Math.round(y);
+        return ix < 0 || ix >= width || iy < 0 || iy >= height ? -1 : gray[iy * width + ix];
     }
 
     private static void corner(float[] points, int i, Line vertical, Line horizontal, int width, int height) {
@@ -61,38 +102,46 @@ final class PageGeometry {
         int length = vertical ? width : height;
         int span = vertical ? height : width;
         int stride = vertical ? 1 : width;
+        int stepSize = Math.max(1, length / 125);
+        int tolerance = Math.max(2, Math.round(length * .012f));
         List<Point> hits = new ArrayList<>();
-        for (int i = 0; i < 25; i++) {
-            int along = span * (24 + 2 * i) / 100;
+        for (int i = 1; i < 40; i++) {
+            int along = span * i / 40;
             int start = vertical ? along * width : along;
             int step = reverse ? -stride : stride;
             if (reverse) start += (length - 1) * stride;
-            for (int j = 8; j < length * 2 / 5; j++) {
+            int offset = stepSize * step;
+            int best = -1;
+            int contrast = 15;
+            for (int j = 5 * stepSize; j < length - 5 * stepSize; j++) {
                 int pixel = start + j * step;
-                int outside = (gray[pixel - 3 * step] + gray[pixel - 2 * step]) / 2;
-                int background = Math.max(gray[pixel - 8 * step], gray[pixel - 5 * step]);
-                int inside = (gray[pixel + 2 * step] + gray[pixel + 3 * step] + gray[pixel + 4 * step]) / 3;
-                if (inside >= 120 && inside - outside >= 34 && inside - background >= 26) {
-                    int padded = j - 1;
-                    hits.add(new Point(along, reverse ? length - 1 - padded : padded));
-                    break;
+                int outside = Math.max((gray[pixel - offset] + gray[pixel - 2 * offset]) / 2,
+                        (gray[pixel - 4 * offset] + gray[pixel - 5 * offset]) / 2);
+                int inside = (gray[pixel + offset] + gray[pixel + 2 * offset] + gray[pixel + 4 * offset]) / 3;
+                int change = inside - outside;
+                if (change > contrast) {
+                    best = j;
+                    contrast = change;
                 }
+            }
+            if (best >= 0) {
+                hits.add(new Point(along, reverse ? length - 1 - best : best));
             }
         }
         Line best = null;
-        int support = 15;
+        int support = 7;
         float error = Float.POSITIVE_INFINITY;
         for (Point first : hits) {
             for (Point last : hits) {
-                if (last.along - first.along < span / 4) continue;
+                if (last.along - first.along < span / 7) continue;
                 float slope = (float) (last.across - first.across) / (last.along - first.along);
-                if (Math.abs(slope) > .38f) continue;
+                if (Math.abs(slope) > .9f) continue;
                 Line line = new Line(slope, first.across - slope * first.along);
                 int total = 0;
                 float residual = 0;
                 for (Point hit : hits) {
                     float difference = Math.abs(line.at(hit.along) - hit.across);
-                    if (difference > Math.max(2, length * .012f)) continue;
+                    if (difference > tolerance) continue;
                     total++;
                     residual += difference;
                 }

@@ -214,7 +214,7 @@ public final class MainActivity extends Activity {
             enhance.setOnClickListener(view -> {
                 List<Draft.Page> next = new ArrayList<>(pages.size());
                 for (Draft.Page page : pages) {
-                    next.add(new Draft.Page(page.id(), page.corners(), page.rotation(), !allEnhanced));
+                    next.add(new Draft.Page(page.id(), page.corners(), page.rotation(), !allEnhanced, page.blurry()));
                 }
                 commit(next, allEnhanced ? "Đã tắt làm rõ cho cả bộ." : "Đã bật làm rõ cho cả bộ.");
             });
@@ -500,8 +500,8 @@ public final class MainActivity extends Activity {
                         if (input == null) throw new IOException("Image source");
                         Files.copy(input, file.toPath());
                     }
-                    float[] crop = PageImages.detect(file);
-                    added.add(new Draft.Page(id, crop == null ? PageGeometry.full() : crop, 0, true));
+                    PageImages.Analysis analysis = PageImages.analyze(file);
+                    added.add(new Draft.Page(id, analysis.corners(), 0, true, analysis.blurry()));
                 } catch (IOException | RuntimeException error) {
                     file.delete();
                     errors.add("Không đọc được · " + sourceName(uri, i));
@@ -685,7 +685,7 @@ public final class MainActivity extends Activity {
             } finally {
                 if (corrected != original) original.recycle();
             }
-        }, this::edit, null, null);
+        }, this::edit, null, null, snapshot);
     }
 
     private void previewPdf(File file) {
@@ -722,7 +722,7 @@ public final class MainActivity extends Activity {
             synchronized (renderer) {
                 renderer.close();
             }
-        }, () -> exportMenu(file));
+        }, () -> exportMenu(file), List.of());
     }
 
     private interface PreviewSource {
@@ -730,7 +730,7 @@ public final class MainActivity extends Activity {
     }
 
     private void previewPages(int total, int firstPage, boolean draftPreview, PreviewSource source,
-            java.util.function.IntConsumer editPage, Runnable release, Runnable afterClose) {
+            java.util.function.IntConsumer editPage, Runnable release, Runnable afterClose, List<Draft.Page> draftPages) {
         Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
         LinearLayout root = column();
         root.setBackgroundColor(Ui.BG);
@@ -747,18 +747,17 @@ public final class MainActivity extends Activity {
         TextView count = Ui.text(this, "", 15, Ui.INK, true);
         count.setGravity(Gravity.CENTER);
         count.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        root.addView(count, new LinearLayout.LayoutParams(-1, dp(32)));
+        count.setMinHeight(dp(32));
+        root.addView(count, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout pager = new LinearLayout(this);
         pager.setPadding(dp(12), 0, dp(12), dp(10));
         int[] index = {firstPage};
         Bitmap[] image = {null};
         Button previous = action(pager, "Trang trước", false, false, () -> {});
-        if (editPage != null) {
-            action(pager, "Chỉnh trang", false, true, () -> {
-                dialog.dismiss();
-                editPage.accept(index[0]);
-            });
-        }
+        Button edit = editPage == null ? null : action(pager, "Chỉnh trang", false, true, () -> {
+            dialog.dismiss();
+            editPage.accept(index[0]);
+        });
         Button next = action(pager, "Trang sau", false, false, () -> {});
         if (draftPreview) {
             LinearLayout output = new LinearLayout(this);
@@ -772,6 +771,8 @@ public final class MainActivity extends Activity {
         } else root.addView(pager);
         Runnable render = () -> {
             int selected = index[0];
+            Draft.Page draftPage = draftPreview ? draftPages.get(selected) : null;
+            if (edit != null) edit.setText(draftPage.needsCropReview() ? "Kiểm tra mép" : "Chỉnh trang");
             count.setText("Đang mở trang " + (selected + 1) + " / " + total + "…");
             previous.setEnabled(false);
             next.setEnabled(false);
@@ -793,8 +794,12 @@ public final class MainActivity extends Activity {
                     }
                     image[0] = result;
                     preview.display(result, null, draftPreview);
-                    count.setText(result == null ? "Không mở được trang " + (selected + 1)
-                            : "Trang " + (selected + 1) + " / " + total);
+                    String label = result == null ? "Không mở được trang " + (selected + 1)
+                            : "Trang " + (selected + 1) + " / " + total;
+                    if (result != null && draftPage != null && draftPage.blurry()) {
+                        label += "\nẢnh mờ · Kiểm tra chữ hoặc chụp lại";
+                    }
+                    count.setText(label);
                     previous.setEnabled(selected > 0);
                     previous.setAlpha(selected > 0 ? 1f : .45f);
                     next.setEnabled(selected + 1 < total);

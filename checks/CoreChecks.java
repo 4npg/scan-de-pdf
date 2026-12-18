@@ -45,6 +45,8 @@ public final class CoreChecks {
             }
         }
         check(PageGeometry.detect(printedFrame, square, square) == null, "printed border is not a paper edge");
+        checkWideAngleCrop();
+        checkBlur();
         check(!PageGeometry.valid(new float[]{0, 0, 1, 1, 1, 0, 0, 1}), "crossed crop");
         check(PageGeometry.valid(new float[]{0,0, 1,0, 1,1, 0,1}), "original crop");
 
@@ -100,6 +102,52 @@ public final class CoreChecks {
             check("unreadable".equals(expected.getMessage()), "original failure");
         }
         System.out.println("Core checks passed");
+    }
+
+    private static void checkWideAngleCrop() {
+        int size = 256;
+        int[] photo = new int[size * size];
+        int[] xs = {129, 209, 172, 92};
+        int[] ys = {69, 93, 187, 163};
+        java.awt.Polygon paper = new java.awt.Polygon(xs, ys, 4);
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                int gray = 90 + y / 4 + (paper.contains(x, y) ? 27 : 0);
+                photo[y * size + x] = 0xff000000 | gray * 0x010101;
+            }
+        }
+        float[] crop = PageGeometry.detect(photo, size, size);
+        check(crop != null, "small, off-center, tilted page across shadow");
+        for (int corner = 0; corner < 4; corner++) {
+            check(Math.abs(crop[2 * corner] * (size - 1) - xs[corner]) < 5
+                    && Math.abs(crop[2 * corner + 1] * (size - 1) - ys[corner]) < 5,
+                    "wide-angle corner " + corner);
+        }
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                photo[y * size + x] = y < 145 && x > 54 && x < 205 ? 0xffeeeeee : 0xff606060;
+            }
+        }
+        check(PageGeometry.detect(photo, size, size) == null, "page with edge outside frame stays uncropped");
+    }
+
+    private static void checkBlur() {
+        int size = 256;
+        int[] sharp = new int[size * size];
+        int[] blurry = new int[sharp.length];
+        for (int y = 0; y < size; y++) {
+            int line = Math.abs(y % 30 - 15);
+            for (int x = 0; x < size; x++) {
+                int crisp = line <= 2 ? 70 : 240;
+                int soft = Math.min(240, 125 + line * 14);
+                sharp[y * size + x] = 0xff000000 | crisp * 0x010101;
+                blurry[y * size + x] = 0xff000000 | soft * 0x010101;
+            }
+        }
+        check(!ImageEnhancer.isBlurry(sharp, size, size), "sharp strokes do not raise blur warning");
+        check(ImageEnhancer.isBlurry(blurry, size, size), "blurred strokes raise warning");
+        Arrays.fill(blurry, 0xffdddddd);
+        check(!ImageEnhancer.isBlurry(blurry, size, size), "blank paper does not raise blur warning");
     }
 
     private static void checkEnhancement() {

@@ -13,10 +13,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 final class Draft {
-    record Page(String id, float[] corners, int rotation, boolean enhanced) {}
+    record Page(String id, float[] corners, int rotation, boolean enhanced, boolean blurry) {
+        boolean needsCropReview() {
+            return Arrays.equals(corners, PageGeometry.full());
+        }
+    }
 
     private final File directory;
     private final File index;
@@ -47,7 +52,8 @@ final class Draft {
                 if (!PageGeometry.valid(corners) || rotation < 0 || rotation >= 360 || rotation % 90 != 0) {
                     throw new IOException("Invalid page geometry");
                 }
-                pages.add(new Page(id, corners, rotation, entry.optBoolean("enhanced", false)));
+                pages.add(new Page(id, corners, rotation, entry.optBoolean("enhanced", false),
+                        entry.optBoolean("blurry", false)));
             }
         } catch (JSONException | IllegalArgumentException invalid) {
             throw new IOException(invalid);
@@ -62,7 +68,7 @@ final class Draft {
                 JSONArray corners = new JSONArray();
                 for (float point : page.corners) corners.put(point);
                 array.put(new JSONObject().put("id", page.id).put("rotation", page.rotation)
-                        .put("corners", corners).put("enhanced", page.enhanced));
+                        .put("corners", corners).put("enhanced", page.enhanced).put("blurry", page.blurry));
             }
         } catch (JSONException invalid) {
             throw new IOException(invalid);

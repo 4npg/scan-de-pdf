@@ -25,17 +25,33 @@ final class PageImages {
         });
     }
 
-    static float[] detect(File file) throws IOException {
-        Bitmap image = decode(file, 256);
+    record Analysis(float[] corners, boolean blurry) {}
+
+    static Analysis analyze(File file) throws IOException {
+        Bitmap image = decode(file, 960);
+        Bitmap sample = image;
+        Bitmap paper = image;
         try {
-            int width = image.getWidth();
-            int height = image.getHeight();
-            int[] pixels = new int[width * height];
-            image.getPixels(pixels, 0, width, 0, 0, width, height);
-            return PageGeometry.detect(pixels, width, height);
+            float scale = Math.min(1f, 384f / Math.max(image.getWidth(), image.getHeight()));
+            sample = Bitmap.createScaledBitmap(image, Math.max(1, Math.round(image.getWidth() * scale)),
+                    Math.max(1, Math.round(image.getHeight() * scale)), true);
+            float[] corners = PageGeometry.detect(pixels(sample), sample.getWidth(), sample.getHeight());
+            if (corners != null) paper = render(image, corners, 0, false);
+            return new Analysis(corners == null ? PageGeometry.full() : corners,
+                    ImageEnhancer.isBlurry(pixels(paper), paper.getWidth(), paper.getHeight()));
         } finally {
+            if (paper != image) paper.recycle();
+            if (sample != image) sample.recycle();
             image.recycle();
         }
+    }
+
+    private static int[] pixels(Bitmap image) {
+        int width = image.getWidth();
+        int height = image.getHeight();
+        int[] pixels = new int[width * height];
+        image.getPixels(pixels, 0, width, 0, 0, width, height);
+        return pixels;
     }
 
     static PdfWriter.Image pdfImage(File file, Draft.Page page) throws IOException {
