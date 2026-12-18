@@ -508,6 +508,7 @@ public final class MainActivity extends Activity {
                 }
             }
             if (!added.isEmpty()) {
+                retryUncroppedPages(added);
                 if (replace >= 0) next.set(replace, added.get(0)); else next.addAll(added);
             }
             runOnUiThread(() -> {
@@ -538,6 +539,33 @@ public final class MainActivity extends Activity {
                 } else review.run();
             });
         });
+    }
+
+    private void retryUncroppedPages(List<Draft.Page> added) {
+        List<Draft.Page> firstPass = new ArrayList<>(added);
+        for (int i = 0; i < firstPass.size(); i++) {
+            Draft.Page page = firstPass.get(i);
+            if (!page.needsCropReview()) continue;
+            List<float[]> hints = new ArrayList<>(2);
+            for (int step : new int[]{-1, 1}) {
+                for (int j = i + step; j >= 0 && j < firstPass.size(); j += step) {
+                    Draft.Page neighbor = firstPass.get(j);
+                    if (!neighbor.needsCropReview()) {
+                        hints.add(neighbor.corners());
+                        break;
+                    }
+                }
+            }
+            try {
+                PageImages.Analysis recovered = PageImages.retryCrop(draft.file(page.id()), hints);
+                if (recovered != null) {
+                    added.set(i, new Draft.Page(page.id(), recovered.corners(), page.rotation(),
+                            page.enhanced(), recovered.blurry()));
+                }
+            } catch (IOException | RuntimeException ignored) {
+                // The source already passed import. Keep its first-pass result if retry fails.
+            }
+        }
     }
 
     private void edit(int index) {

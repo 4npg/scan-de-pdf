@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.List;
 import javax.imageio.ImageIO;
 
 public final class CoreChecks {
@@ -45,7 +46,11 @@ public final class CoreChecks {
             }
         }
         check(PageGeometry.detect(printedFrame, square, square) == null, "printed border is not a paper edge");
+        check(PageGeometry.retry(printedFrame, square, square,
+                List.of(new float[]{.16f, .16f, .84f, .16f, .84f, .84f, .16f, .84f})) == null,
+                "retry does not turn a printed frame into a paper edge");
         checkWideAngleCrop();
+        checkCropRetry();
         checkBlur();
         check(!PageGeometry.valid(new float[]{0, 0, 1, 1, 1, 0, 0, 1}), "crossed crop");
         check(PageGeometry.valid(new float[]{0,0, 1,0, 1,1, 0,1}), "original crop");
@@ -148,6 +153,38 @@ public final class CoreChecks {
         check(ImageEnhancer.isBlurry(blurry, size, size), "blurred strokes raise warning");
         Arrays.fill(blurry, 0xffdddddd);
         check(!ImageEnhancer.isBlurry(blurry, size, size), "blank paper does not raise blur warning");
+    }
+
+    private static void checkCropRetry() {
+        int size = 256;
+        int[] first = new int[size * size];
+        int[] next = new int[size * size];
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                int value = x >= 74 && x < 199 && y >= 48 && y < 217 ? 109 : 100;
+                first[y * size + x] = 0xff000000 | value * 0x010101;
+                next[y * size + x] = x >= 58 && x < 180 && y >= 42 && y < 213 ? 0xffdedede : 0xff858585;
+            }
+        }
+        check(PageGeometry.detect(first, size, size) == null, "weak first page triggers second pass");
+        float[] hint = PageGeometry.detect(next, size, size);
+        check(hint != null, "later page provides an automatic guide");
+        float[] recovered = PageGeometry.retry(first, size, size, List.of(hint));
+        check(recovered != null && Math.abs(recovered[0] * 255 - 74) < 4
+                && Math.abs(recovered[4] * 255 - 199) < 4, "first page uses its own offset edges");
+        check(PageGeometry.retry(first, size, size, List.of()) == null, "weak page needs matching evidence from a guide");
+
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                int value = x >= 74 && x < 199 && y >= 48 && y < 217 ? 113 : 100;
+                first[y * size + x] = 0xff000000 | value * 0x010101;
+            }
+        }
+        check(PageGeometry.retry(first, size, size, List.of()) != null, "single weak page gets an independent retry");
+        for (int y = 48; y < 217; y++) {
+            Arrays.fill(first, y * size + 199, (y + 1) * size, 0xff717171);
+        }
+        check(PageGeometry.retry(first, size, size, List.of(hint)) == null, "guide cannot invent a missing right edge");
     }
 
     private static void checkEnhancement() {

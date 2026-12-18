@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.List;
 
 final class PageImages {
     static Bitmap decode(File file, int limit) throws IOException {
@@ -28,6 +29,14 @@ final class PageImages {
     record Analysis(float[] corners, boolean blurry) {}
 
     static Analysis analyze(File file) throws IOException {
+        return analyze(file, null);
+    }
+
+    static Analysis retryCrop(File file, List<float[]> hints) throws IOException {
+        return analyze(file, hints);
+    }
+
+    private static Analysis analyze(File file, List<float[]> hints) throws IOException {
         Bitmap image = decode(file, 960);
         Bitmap sample = image;
         Bitmap paper = image;
@@ -35,7 +44,12 @@ final class PageImages {
             float scale = Math.min(1f, 384f / Math.max(image.getWidth(), image.getHeight()));
             sample = Bitmap.createScaledBitmap(image, Math.max(1, Math.round(image.getWidth() * scale)),
                     Math.max(1, Math.round(image.getHeight() * scale)), true);
-            float[] corners = PageGeometry.detect(pixels(sample), sample.getWidth(), sample.getHeight());
+            int[] preview = pixels(sample);
+            int width = sample.getWidth();
+            int height = sample.getHeight();
+            float[] corners = hints == null ? PageGeometry.detect(preview, width, height)
+                    : PageGeometry.retry(preview, width, height, hints);
+            if (hints != null && corners == null) return null;
             if (corners != null) paper = render(image, corners, 0, false);
             return new Analysis(corners == null ? PageGeometry.full() : corners,
                     ImageEnhancer.isBlurry(pixels(paper), paper.getWidth(), paper.getHeight()));
