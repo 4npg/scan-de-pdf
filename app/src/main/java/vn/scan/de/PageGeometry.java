@@ -31,7 +31,13 @@ final class PageGeometry {
 
     static float[] detect(int[] pixels, int width, int height) {
         if (Math.min(width, height) < 36) return null;
-        return fit(luminance(pixels), width, height, null, 16);
+        float[] standard = fit(luminance(pixels), width, height, null, 16);
+        float[] stacked = StackedPage.detect(pixels, width, height);
+        if (stacked == null) return standard;
+        if (standard == null) return stacked;
+        boolean sameTop = Math.abs(standard[0] - stacked[0]) < .055f && Math.abs(standard[1] - stacked[1]) < .045f
+                && Math.abs(standard[2] - stacked[2]) < .055f && Math.abs(standard[3] - stacked[3]) < .045f;
+        return sameTop && stacked[5] < standard[5] - .025f && stacked[7] < standard[7] - .025f ? stacked : standard;
     }
 
     static float[] retry(int[] pixels, int width, int height, List<float[]> hints) {

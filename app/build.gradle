@@ -10,8 +10,8 @@ android {
         applicationId 'vn.scan.de'
         minSdk 28
         targetSdk 35
-        versionCode 6
-        versionName '1.5'
+        versionCode 7
+        versionName '1.6'
     }
 
     compileOptions {
@@ -23,6 +23,7 @@ android {
 def coreClasses = tasks.register('compileCoreChecks', JavaCompile) {
     source files('../checks/CoreChecks.java',
             'src/main/java/vn/scan/de/PageGeometry.java',
+            'src/main/java/vn/scan/de/StackedPage.java',
             'src/main/java/vn/scan/de/ImageEnhancer.java',
             'src/main/java/vn/scan/de/PdfWriter.java')
     classpath = files()

@@ -51,6 +51,7 @@ public final class CoreChecks {
                 "retry does not turn a printed frame into a paper edge");
         checkWideAngleCrop();
         checkCropRetry();
+        checkTopSheet();
         checkBlur();
         check(!PageGeometry.valid(new float[]{0, 0, 1, 1, 1, 0, 0, 1}), "crossed crop");
         check(PageGeometry.valid(new float[]{0,0, 1,0, 1,1, 0,1}), "original crop");
@@ -153,6 +154,32 @@ public final class CoreChecks {
         check(ImageEnhancer.isBlurry(blurry, size, size), "blurred strokes raise warning");
         Arrays.fill(blurry, 0xffdddddd);
         check(!ImageEnhancer.isBlurry(blurry, size, size), "blank paper does not raise blur warning");
+    }
+
+    private static void checkTopSheet() {
+        int width = 282, height = 340;
+        int[] pixels = new int[width * height];
+        Arrays.fill(pixels, 0xffba935b);
+        for (int y = 55; y < 310; y++) {
+            Arrays.fill(pixels, y * width + 65, y * width + 240, 0xffeae8ed);
+        }
+        for (int y = 24; y < 272; y++) {
+            Arrays.fill(pixels, y * width + 54, y * width + 230, 0xfffaf9fa);
+        }
+        for (int x = 89; x < 213; x += 9) {
+            for (int y = 263; y <= 270; y++) {
+                pixels[y * width + x] = 0xff303030;
+            }
+            pixels[282 * width + x] = 0xff303030;
+        }
+        float[] crop = PageGeometry.detect(pixels, width, height);
+        check(crop != null, "single image of a stack detects the top sheet");
+        check(Math.abs(crop[0] * (width - 1) - 54) < 13 && Math.abs(crop[2] * (width - 1) - 229) < 13,
+                "side corners follow the top sheet");
+        for (int i : new int[]{5, 7}) {
+            float lowerEdge = crop[i] * (height - 1);
+            check(lowerEdge > 270 && lowerEdge < 282, "bottom keeps ink on top sheet and excludes lower page text");
+        }
     }
 
     private static void checkCropRetry() {
